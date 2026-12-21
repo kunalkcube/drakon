@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to Drakon are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+First public release.
+
+- One `drakon` binary: an interactive terminal UI, a headless mode (`drakon -p`, with `--json` for scripts), an ACP v1
+  server for editors (`drakon acp`) and an MCP client.
+- Works with a ChatGPT plan, OpenAI and Anthropic API keys, Google Cloud (Vertex AI), and any OpenAI-compatible service,
+  such as OpenRouter, Gemini, DeepSeek or a local server.
+- `/undo` and rewind take back the files a turn changed and leave your own edits alone. They use a private Git repository
+  for each folder and never touch your project's.
+- Sessions, settings and credentials stay in `~/.drakon` (`$DRAKON_HOME`).
+- Binaries for Linux and macOS, on x86_64 and arm64. Windows works through WSL2.
+- `install.sh` and `drakon update` check a release's SHA-256 before installing it. The terminal UI says when a newer
+  release is out; `drakon config set update_check false` turns that off.
+
+[Unreleased]: https://github.com/kunalkcube/drakon/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/kunalkcube/drakon/releases/tag/v0.1.0

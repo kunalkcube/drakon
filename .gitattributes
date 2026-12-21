@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+# Generated or bundled data: collapsed in GitHub diffs and left out of language stats.
+Cargo.lock linguist-generated=true
+assets/model-metadata.json linguist-generated=true
+
+*.svg -diff linguist-vendored

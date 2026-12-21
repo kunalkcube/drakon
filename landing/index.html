@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#080706" />
+  <title>Drakon, a coding agent in one Rust binary</title>
+  <meta name="description" content="Drakon is a coding agent for your terminal, in one Rust binary. Use it with a ChatGPT plan, an API key or a local model. For Linux, macOS, and Windows through WSL2." />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="preload" as="image" href="screenshot.png" />
+  <style>
+    @font-face {
+      font-family: "Geist Pixel";
+      src: url("https://cdn.jsdelivr.net/npm/geist@1.10.0/dist/fonts/geist-pixel/GeistPixel-Square.woff2") format("woff2");
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Geist";
+      src: url("https://cdn.jsdelivr.net/npm/geist@1.10.0/dist/fonts/geist-sans/Geist-Variable.woff2") format("woff2");
+      font-weight: 100 900;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Geist Mono";
+      src: url("https://cdn.jsdelivr.net/npm/geist@1.10.0/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2");
+      font-weight: 100 900;
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #080706;
+      --ink: #f6f3ee;
+      --ink-2: #b9b2a8;
+      --ink-3: #8f877c;
+      --line: rgba(255, 240, 220, 0.16);
+      --ember: #ff7a2b;
+      --pixel: "Geist Pixel", ui-monospace, Menlo, Consolas, monospace;
+      --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --edge: clamp(20px, 4vw, 64px);
+      --p: 6px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 400 16px/1.5 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::selection { background: var(--ember); color: var(--bg); }
+    :focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+
+    /* The fire is drawn with one pixel to a dot; the grid above it, in the page's colour, leaves round holes. */
+    #fire, .grid { position: absolute; top: 0; left: 0; pointer-events: none; }
+    #fire { image-rendering: pixelated; }
+    .grid {
+      inset: 0;
+      background: radial-gradient(circle, transparent calc(var(--p) * 0.36), var(--bg) calc(var(--p) * 0.36 + 0.7px)) 0 0 / var(--p) var(--p);
+    }
+
+    .stage {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      display: grid;
+      grid-template: "top top top" auto "say perch get" 1fr "window window window" auto / minmax(0, 1fr) minmax(300px, 36%) minmax(0, 1fr);
+      height: 100svh;
+      min-height: 640px;
+      padding: 0 var(--edge);
+    }
+    .stage > :not(#fire, .grid) { position: relative; }
+
+    .top {
+      grid-area: top;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 72px;
+    }
+    .wordmark { display: block; width: 128px; height: auto; }
+
+    .links { display: flex; align-items: center; gap: 24px; font-size: 14px; color: var(--ink-2); }
+    .links a, .links button {
+      padding: 12px 0;
+      border: 0;
+      background: linear-gradient(currentColor, currentColor) 0 calc(100% - 10px) / 0 1px no-repeat;
+      color: inherit;
+      font: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background-size 0.2s ease-out, color 0.2s ease-out;
+    }
+
+    .say { grid-area: say; align-self: center; padding-bottom: 44px; }
+    h1 {
+      margin: 0;
+      max-width: 9.5em;
+      font: 400 clamp(32px, min(3.5vw, 6.2vh), 64px)/1.04 var(--pixel);
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .say p { margin: 16px 0 0; max-width: 40ch; color: var(--ink-2); text-wrap: pretty; }
+    .say code { font: 0.94em var(--mono); color: var(--ink); white-space: nowrap; }
+
+    .get { grid-area: get; align-self: center; justify-self: end; width: 100%; max-width: 420px; padding-bottom: 44px; }
+    .tabs { display: flex; gap: 20px; }
+    .tabs button {
+      padding: 8px 0 9px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: none;
+      color: var(--ink-3);
+      font: 500 14px/1.4 var(--sans);
+      cursor: pointer;
+      transition: color 0.15s ease-out;
+    }
+    .tabs [aria-selected="true"] { color: var(--ink); border-color: var(--ember); }
+    .panel { border: 1px solid var(--line); background: rgba(8, 7, 6, 0.86); }
+    .panel code {
+      display: block;
+      padding: 14px 16px;
+      font: 400 13px/1.55 var(--mono);
+      overflow-wrap: anywhere;
+    }
+    .copy {
+      display: block;
+      width: 100%;
+      padding: 12px 16px;
+      border: 0;
+      background: var(--ink);
+      color: var(--bg);
+      font: 600 15px/1.4 var(--sans);
+      cursor: pointer;
+      transition: background-color 0.15s ease-out, transform 0.1s ease-out;
+    }
+    .copy:active { transform: scale(0.985); }
+    .note { margin: 10px 0 0; min-height: 3em; font-size: 13px; color: var(--ink-3); text-wrap: pretty; }
+
+    .perch { grid-area: perch; min-height: 0; }
+
+    .window {
+      grid-area: window;
+      justify-self: center;
+      width: min(100%, 1041px, calc((100svh - 344px) * 1.71));
+      overflow: hidden;
+      padding-top: 14px;
+      border: 1px solid rgba(255, 222, 190, 0.3);
+      border-bottom: 0;
+      background: #161819;
+      box-shadow: 0 -1px 60px rgba(255, 96, 20, 0.28);
+    }
+    .window img { display: block; width: 100%; height: auto; }
+
+    /* Without WebGL: the logo itself, over a still glow. */
+    .still { display: none; }
+    .no-fire #fire, .no-fire .grid, .no-fire .fire-switch { display: none; }
+    .no-fire .stage { background: radial-gradient(50% 45% at 50% 45%, #6b1d05, transparent); }
+    .no-fire .still { position: absolute; inset: 0; display: block; width: 100%; height: 160%; }
+
+    @media (hover: hover) {
+      .links a:hover, .links button:hover { color: var(--ink); background-size: 100% 1px; }
+      .tabs button:hover { color: var(--ink); }
+      .copy:hover { background: var(--ember); }
+    }
+
+    /* Narrower: the words first, then the dragon over its terminal. */
+    @media (max-width: 1099px) {
+      .stage {
+        grid-template: "top top" auto "say get" auto "perch perch" minmax(130px, 1fr) "window window" auto / 1fr 1fr;
+        column-gap: 40px;
+      }
+      .say, .get { align-self: start; padding: 8px 0 0; }
+      .window { width: min(100%, calc((100svh - 440px) * 1.71)); min-width: min(100%, 560px); }
+      h1 { font-size: clamp(32px, 4.6vw, 48px); }
+    }
+
+    @media (max-width: 719px) {
+      .stage {
+        grid-template: "top" auto "say" auto "get" auto "perch" minmax(104px, 1fr) "window" auto / minmax(0, 1fr);
+        height: auto;
+        min-height: 100svh;
+      }
+      .top { height: 60px; }
+      .wordmark { width: 112px; }
+      .say { padding-top: 4px; }
+      .say p { margin-top: 12px; font-size: 15px; }
+      h1 { font-size: clamp(30px, 9vw, 44px); }
+      .get { max-width: none; padding-top: 12px; }
+      .tabs button { padding: 11px 0; }
+      .note { min-height: 0; }
+      /* The whole window would be too small to read: the conversation and the message box, from the left. */
+      .window { width: 100%; min-width: 0; padding-top: 0; aspect-ratio: 624 / 388; }
+      .window img { position: absolute; left: 0; bottom: 0; width: 166.8%; max-width: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; }
+      .fire-switch { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <canvas id="fire" aria-hidden="true"></canvas>
+    <div class="grid" aria-hidden="true"></div>
+
+    <div class="top">
+      <svg class="wordmark" viewBox="0 0 314 84" role="img" aria-label="Drakon">
+        <defs><path id="mark" fill-rule="evenodd" d="M479.7 .3c-.3 .3-.6 .6-.9 1c-.2 .1-.4 .3-.6 .5c-.6 .6-1.2 1.1-1.8 1.7c-1.5 1.3-2.9 2.6-4.3 4.1c-.3 .2-.5 .5-.8 .7c-1.3 1.4-2.6 2.7-3.8 4.2c-.6 .6-1.2 1.3-1.9 1.9c-1 1-2 2.1-3 3.2c-.7 .8-1.4 1.6-2.1 2.3c-1.2 1.4-2.5 2.8-3.7 4.2c-.1 .1-.1 .1-.4 .5c-2.2 2.5-4.3 5.1-6.3 7.7c-.6 .7-1.1 1.3-1.6 2c-7 8.7-13.4 18.1-19.1 27.7c-.4 .7-.9 1.5-1.3 2.2c-1.5 2.5-2.8 5-4.1 7.6c-.3 .5-.6 1.1-.9 1.7c0 .2 0 .2-.4 1c-.4 .7-.7 1.4-1.1 2.1c-2.4 4.7-4.5 9.6-6.2 14.6c-.2 .5-.4 .9-.5 1.3c-.5 1.3-.9 2.6-1.4 4c-.2 .7-.5 1.3-.7 2c-3.1 8.1-4.3 16.9-5.3 25.5c-.2 1.1-.4 2.1-.6 3.2c-.2 .6-.3 1.2-.4 1.8c-1 6.3-2.9 12.6-5.4 18.5c-.1 .3-.2 .6-.3 .8c-3 7.5-6.4 14.6-10.5 21.5c-.1 .2-.3 .5-.4 .8c-2.8 4.6-5.9 9.1-9.2 13.4c-.1 .2-.2 .3-.4 .5c-3.2 4.2-6.6 8.4-10.2 12.3c-.9 .9-1.7 1.8-2.5 2.7c-.4 .4-.8 .9-1.2 1.3c-8.5 9.3-12.6 22.8-14.7 35.1c0 .1 0 .1-.1 .7c-.2 1.3-.3 2.6-.3 4c1.3-1.6 2.6-3.2 3.8-4.8c.3-.5 .7-.9 1-1.3c2.2-2.8 4.3-5.7 6.4-8.6c.6-.7 1.1-1.5 1.7-2.2c.2-.3 .3-.5 .5-.8c.4-.4 .7-.9 1.1-1.4c.9-1.3 1.9-2.6 2.8-3.8c.2-.3 .4-.6 .5-.8c.4-.6 .8-1.1 1.1-1.6c1.8-2.4 3.9-3.5 6.7-4.5c4.2-1.6 8.2-3.6 12.2-5.7c.5-.3 1-.6 1.5-.8c7.7-4.2 15-9.2 21.5-14.9c.7-.6 1.4-1.2 2.1-1.8c3.7-3 7.1-6.4 10.4-9.7c.2-.2 .3-.3 .5-.5c.4-.4 .9-.8 1.3-1.3c.2-.2 .5-.5 .8-.7c.5-.7 .5-.7 .8-1.3c.2 0 .4 0 .7 0c0-.2 .1-.3 .2-.5c.4-.8 1-1.4 1.6-2.1c4.3-4.7 8.1-9.8 11.8-15c.1-.2 .1-.2 .7-1c.7-1 1.4-2 2.1-3c.1-.2 .2-.4 .3-.6c1.9-2.6 3.6-5.4 5.2-8.2c.2-.3 .3-.5 .5-.8c.1-.2 .2-.4 .4-.7c.3-.5 .8-1 1.3-1.5c.4 10.5-1.1 21-2.8 31.3c0 .2-.1 .5-.1 .8c-.7 4.1-1.7 8.1-2.8 12.1c-.4 1.6-.8 3.1-1.1 4.7c-1.3 5.7-3.6 11.1-5.8 16.6c-.3 .8-.6 1.6-1 2.5c-3.2 8.4-7.8 16.5-13 23.9c-.3 .3-.5 .7-.8 1.1c-1.7 2.4-3.5 4.7-5.4 6.9c-.2 .2-.4 .4-.5 .6c-4.8 5.5-4.8 5.5-7.5 7.8c-.7 .6-1.4 1.3-2.1 1.9c-1.9 1.8-3.9 3.5-6 5.2c-3.7 3-7.4 6.1-10.8 9.6c-1.4 1.4-1.4 1.4-2.1 2c-1.7 1.7-3.2 3.6-4.6 5.5c-.4 .4-.7 .9-1.1 1.3c-3.2 4.3-5.6 9.1-7.7 14.1c3.1-.2 6-.8 9-1.6c.1 0 .1 0 .9-.2c.9-.2 1.8-.5 2.8-.7c.3-.1 .6-.2 .9-.2c2-.6 3.9-1.2 5.9-2c.4-.1 .8-.3 1.3-.4c4.3-1.6 8.5-3.7 12.6-5.8c1.1-.5 2.2-1.1 3.4-1.6c.4-.2 .8-.4 1.2-.6c.7-.4 1.5-.8 2.2-1.2c-1.7 8.3-9.3 17-14.5 23.5c-.2 .3-.4 .6-.7 .9c-4.5 5.7-9.9 11.4-15.7 15.8c-.2 .2-.4 .4-.7 .6c-8.3 6.9-17.9 11.5-28 15.3c-7.1 2.8-13.8 6.6-19.5 11.7c-.2 .1-.4 .3-.6 .4c-1.5 1.4-3 2.8-4.4 4.2c-.2 .2-.4 .4-.6 .6c-1.5 1.5-2.9 3.1-4.2 4.7c-.4 .5-.7 .9-1.1 1.3c-1.6 2-3.1 4-4.5 6.2c-.2 .3-.5 .6-.7 .9c-4.5 7-8.5 14.5-11.5 22.3c-.3 .9-.6 1.7-1 2.6c-1.4 3.8-2.7 7.5-3.7 11.4c-.3 .9-.6 1.9-.8 2.8c-.7 2.2-1.2 4.4-1.7 6.7c-.2 1.1-.4 2.1-.7 3.1c-.5 2.3-.9 4.6-1.3 7c-.1 .3-.1 .6-.2 .8c-.2 1-.3 2-.5 3c0 .3-.1 .7-.2 1c-.3 2.1-.4 4.2-.5 6.3c-.1 5.6-.2 9.5-4 13.9c-.8 1-1.5 2.1-2.2 3.2c-.6 .8-1.2 1.6-1.7 2.4c-.2 .2-.3 .5-.5 .7c-1.7 2.5-3.5 5-5.4 7.3c-.2 .3-.3 .5-.5 .7c-1.5 2-3.2 4-4.9 5.9c-.5 .5-.9 1.1-1.4 1.7c-.9 1.1-1.9 2.1-2.8 3.2c-.1 .1-.1 .1-.5 .5c-.4 .6-.9 1.1-1.3 1.6c-.3 .3-.6 .6-.9 .9c-.7 .7-.7 .7-1.9 .7c-.7-.6-.7-.6-1.5-1.3c-6.5-6.3-15.2-8.9-23.9-10.4c-.3-.1-.6-.2-.9-.2c-11-1.6-24.6 .4-33.8 7.1c-2.1 1.7-4.1 3.5-6.1 5.4c-3.2-2.5-5.8-5.8-8.4-8.9c-.2-.4-.5-.8-.8-1.1c-2.1-2.6-4.1-5.2-6.1-7.9c-.5-.6-1-1.3-1.4-1.9c-2.9-3.8-5.6-7.8-8.2-11.8c0-.1 0-.1-.4-.7c-.1-.2-.2-.3-.3-.5c-.4-.6-.4-.6-.9-1.1c-.5-.8-.6-1.3-.6-2.2c0-.3-.1-.6-.1-.9c0-.3 0-.6 0-.9c-.1-.2-.1-.2-.1-1c-.1-1.1-.2-2.1-.2-3.2c-.3-4.5-.7-8.8-1.6-13.2c-.1-.7-.2-1.3-.3-2c-1.5-8.4-3.6-16.6-6.5-24.7c-.3-.8-.5-1.6-.8-2.4c-1.5-4.3-3.4-8.3-5.4-12.4c-.1-.3-.2-.5-.4-.8c-4-8.5-9.2-16.5-15.6-23.5c-.4-.5-.9-1-1.3-1.5c-8-9.1-18.6-14.9-29.8-19.1c-8.4-3.2-16-7.7-23.1-13.2c-.3-.3-.7-.6-1.1-.9c-1.8-1.4-3.5-2.8-5.1-4.4c-.6-.6-1.2-1.2-1.8-1.7c-1.9-1.6-3.7-3.4-5.3-5.3c-.7-.8-1.5-1.6-2.2-2.4c-1.8-2-3.5-4.1-5-6.3c-.5-.7-.9-1.3-1.4-1.9c-3.8-5.2-7-10.7-9.9-16.4c-.2-.2-.3-.5-.4-.7c-.3-.5-.3-.5 .1-1.5c.1 .1 .1 .1 .8 .6c5.6 3.4 11.8 6.5 18 8.7c.1 0 .1 0 .6 .2c1.6 .6 3.1 1.1 4.7 1.7c.2 0 .4 .1 .6 .2c4.8 1.6 9.8 2.3 14.8 2.9c-2.2-6.2-5.6-12.1-9.9-17.1c-.1-.1-.1-.1-.7-.8c-3.2-4-6.8-7.7-10.8-10.9c-1-.7-1.9-1.5-2.8-2.3c-1.3-1.1-2.5-2.1-3.7-3.1c-.6-.5-1.2-.9-1.7-1.4c-.2-.1-.4-.3-.5-.4c-2.3-1.9-4.4-3.8-6.5-5.9c-.1-.1-.1-.1-.6-.6c-1.4-1.4-2.6-2.8-3.9-4.2c-.1-.2-.1-.2-.8-1c-3.5-4-6.6-8.4-9.4-13c-.3-.6-.6-1.1-1-1.7c-.6-.9-1.2-1.9-1.8-2.9c-.2-.3-.3-.6-.5-.9c-3.9-6.5-6.7-13.4-9.3-20.4c-.1-.3-.2-.5-.3-.7c-1.5-4.1-2.9-8.2-4.1-12.3c0-.3-.1-.6-.2-.9c-1.8-6.7-3.2-13.5-4.3-20.4c-.1-.9-.3-1.7-.4-2.6c-1.4-8-1.8-16.2-1.6-24.4c1 1 1.6 1.9 2.3 3.1c4.8 8.6 10.9 16.6 17.1 24.2c.3 .5 .7 1 1.1 1.4c1.7 2.2 3.5 4.1 5.4 6.1c1.1 1.1 2.1 2.3 3.2 3.5c1.3 1.5 2.8 2.9 4.2 4.2c.2 .2 .4 .4 .6 .5c2.1 2 4.2 3.8 6.4 5.6c.8 .6 1.6 1.2 2.3 1.9c9.7 7.8 20.4 14.3 31.9 19.1c.4 .2 .8 .3 1.2 .5c2.4 1 2.4 1 3.2 1.3c3.3 1.2 5.4 5.7 7.4 8.5c1.6 2.4 3.3 4.7 5.1 7c.7 .9 1.4 1.8 2 2.7c1.6 2 3.2 4.1 4.7 6.2c1.2 1.4 2.3 2.9 3.3 4.4c-.1-3-.6-5.8-1.2-8.7c0-.1 0-.1-.2-.7c-.9-4.1-2.1-8.2-3.5-12.2c-.1-.2-.2-.5-.2-.7c-.9-2.5-2-4.9-3.2-7.4c-.1-.1-.1-.1-.5-1c-1.8-3.9-4.4-7-7.2-10.1c-.4-.4-.7-.8-1.1-1.2c-.7-.9-1.5-1.7-2.3-2.5c-1.6-1.7-3-3.5-4.4-5.3c-.8-1-1.5-1.9-2.4-2.8c-1.2-1.4-2.3-3-3.4-4.6c-.4-.5-.8-1.1-1.2-1.6c-7.3-10-13.6-20.8-18-32.4c-.2-.3-.3-.7-.4-1c-1.7-4.5-3.3-8.9-4.6-13.5c0-.3-.1-.6-.2-.9c-1.3-4.8-2-9.7-2.7-14.6c-.9-6.7-1.9-13.3-4.2-19.7c-.5-1.2-.9-2.5-1.3-3.7c-.6-1.7-1.2-3.4-1.8-5.1c-.1-.2-.1-.4-.2-.7c-2.1-6-4.8-11.9-7.8-17.5c-.2-.3-.3-.6-.5-.9c-2.2-4.3-4.6-8.5-7.1-12.7c-.4-.6-.8-1.2-1.2-1.9c-2.2-3.6-4.6-7-7-10.5c-.2-.2-.3-.5-.5-.7c-2-2.9-4.1-5.8-6.3-8.6c-.4-.5-.7-.9-1.1-1.4c-1.8-2.4-3.7-4.7-5.6-7c-.4-.5-.7-1-1.1-1.4c-3-3.7-6.2-7.3-9.4-10.8c-.9-.9-1.7-1.8-2.5-2.7c-1.2-1.3-2.4-2.5-3.6-3.6c-.5-.6-.5-.6-.5-1.2c-.4-.2-.8-.4-1.2-.6c0-.2 0-.4 0-.6c-.3 0-.5 0-.7 0c-1.4-1.4-1.4-1.4-1.8-2.5c-.4-.2-.8-.4-1.3-.6c-.4-.4-.9-.9-1.3-1.3c-.2-.2-.4-.4-.6-.6c-.5-.6-.5-.6-.5-1.2c-.2-.1-.4-.2-.6-.3c-.8-.4-1.1-.9-1.6-1.6c2.2 .4 4.2 1 6.3 1.7c.3 .1 .6 .2 1 .3c6.1 2.2 12.2 4.6 18.2 7.3c.3 .2 .6 .3 1 .5c.6 .3 1.3 .6 1.9 .9c.6 .3 1.2 .6 1.8 .8c4.1 1.9 8.1 4 12 6.3c1 .6 2 1.1 3 1.7c2.6 1.4 5 2.9 7.4 4.5c.9 .6 1.7 1.2 2.6 1.8c4.7 3.1 9.2 6.3 13.5 9.9c.8 .7 1.6 1.3 2.4 2c1.4 1.1 2.8 2.3 4.1 3.6c.5 .4 .9 .8 1.4 1.2c1.8 1.6 3.6 3.3 5.3 5c.5 .5 1 1 1.5 1.5c1.8 1.8 3.5 3.7 5.1 5.6c.7 .9 1.4 1.7 2.1 2.4c9.6 10.5 17.9 24.5 22.5 38c.2 .8 .5 1.5 .9 2.2c.5 1.4 .9 2.8 1.3 4.2c.2 .6 .3 1.2 .5 1.8c.1 .3 .2 .5 .3 .8c.8 3 1.7 6 3 8.9c.2 .4 .3 .9 .5 1.3c.7 1.5 1.3 3 1.9 4.6c.1 .2 .3 .5 .4 .7c2.9 6.9 6.5 13.3 10.7 19.5c.6 .8 1.1 1.6 1.6 2.4c2.3 3.5 5 6.7 7.7 9.9c.8 .9 1.5 1.9 2.3 2.9c1.3 1.5 2.6 3 3.9 4.5c.2 .2 .4 .3 .6 .5c7.7 8.4 7.7 8.4 11.5 11.5c1.3 1.1 2.5 2.2 3.7 3.4c1.9 1.8 3.8 3.4 5.9 5c1 .8 1.9 1.6 2.9 2.4c1.8 1.7 3.7 3.1 5.7 4.5c.7 .5 1.4 1 2.1 1.6c2.4 1.7 4.8 3.5 7.2 5.2c4.1 2.8 7.6 5.6 10.7 9.5c.7 .8 1.3 1.6 2 2.3c4.3 5.1 8 10.5 11.6 16.1c.5 .8 1 1.6 1.5 2.4c1.9 2.9 3.8 5.9 5.6 8.9c.1 .3 .3 .6 .5 .9c.1 .2 .3 .5 .5 .8c.1 .2 .2 .5 .4 .7c.3 .6 .5 1.2 .6 1.9c0-1 0-1.6-.2-2.5c-.1-.3-.2-.5-.2-.8c-.1-.3-.2-.6-.2-.8c-.1-.3-.2-.6-.2-.9c-4-16.1-9.7-31.6-21.1-43.9c.9-.3 .9-.3 2 .2c.1 .1 .1 .1 .6 .4c1.4 .7 2.8 1.2 4.2 1.8c.4 .1 .7 .2 1 .3c7.1 2.8 15.1 4.9 22.8 5.3c.6 .1 .6 .1 1.2 .4c1.9 .2 3.7 .2 5.6 .3c.3 0 .5 0 .8 0c9.7 .3 19.3-1.3 28.6-4c.1-.1 .1-.1 .6-.2c1.9-.6 3.8-1.2 5.6-1.9c1.2-.5 2.5-1 3.8-1.5c.2-.1 .5-.2 .7-.3c.3-.1 .5-.2 .7-.3c.2-.1 .4-.2 .7-.3c.6-.2 1.2-.3 1.8-.5c-1 1.4-2 2.7-3.1 3.9c-3.7 4.1-6.4 8.8-8.7 13.8c-.1 .2-.2 .5-.3 .8c-2.2 4.5-4.1 9-5.5 13.9c-.3 1.3-.7 2.6-1.2 3.9c-.8 2.7-1.5 5.3-2.1 8c-.3 1.7-.7 3.3-1.1 4.9c.1-.2 .2-.4 .3-.6c4.3-7.8 9.2-15.2 14.3-22.6c.1-.2 .3-.5 .5-.7c1.5-2.2 3.1-4.3 4.8-6.3c.7-.8 1.3-1.5 1.8-2.4c.2-.3 .4-.5 .6-.8c.2 0 .4 0 .6 0c.1-.2 .2-.4 .3-.5c2.1-4 6.4-6.9 10.1-9.4c3.9-2.6 7.6-5.5 11.3-8.4c.8-.5 1.5-1.1 2.3-1.7c1.7-1.2 3.4-2.6 5-4.1c.7-.6 1.5-1.3 2.2-1.9c1.5-1.1 2.8-2.3 4.1-3.5c.7-.6 1.4-1.2 2.1-1.8c1.7-1.5 3.2-3.1 4.7-4.7c.3-.2 .5-.4 .7-.7c.1-.1 .1-.1 .6-.6c.5-.4 .5-.4 1.2-.4c0-.2 0-.4 0-.7c.2 0 .4 0 .6 0c.1-.1 .1-.3 .2-.5c.4-.8 .9-1.2 1.5-1.8c.2-.3 .5-.5 .7-.7c.2-.2 .4-.5 .7-.7c1.8-1.7 3.4-3.4 4.9-5.4c.6-.8 1.3-1.5 2-2.2c1.9-2.2 3.7-4.5 5.4-6.9c.2-.2 .4-.5 .6-.7c2.4-3.2 4.7-6.5 6.8-9.9c.3-.5 .7-1 1-1.5c1.2-1.9 2.3-3.8 3.4-5.8c.2-.5 .5-1 .8-1.4c4.3-8.1 7.4-16.7 9.9-25.5c2.1-6.9 5.1-13.7 8.5-20.2c.1-.2 .2-.5 .4-.7c1.8-3.5 3.7-6.9 6-10.1c.4-.7 .9-1.3 1.3-2c2.1-3.1 4.2-6 6.5-8.8c.2-.3 .4-.6 .7-.8c1.3-1.7 2.6-3.3 4.1-4.8c.6-.7 1.2-1.4 1.8-2c1-1.3 2.2-2.5 3.3-3.6c.2-.2 .4-.4 .6-.6c.5-.5 .9-.9 1.3-1.3c.6-.6 1.3-1.3 1.9-1.9c2.3-2.3 4.5-4.4 7-6.3c.4-.3 .7-.6 1-.9c4.9-4.2 10-8 15.4-11.5c.7-.4 1.3-.9 2-1.4c2.9-1.9 5.8-3.7 8.8-5.4c.3-.2 .6-.3 .9-.5c2.1-1.2 4.2-2.4 6.2-3.5c.3-.2 .5-.3 .7-.4c8.1-4.5 16.8-8.3 25.6-11.2c1.2-.4 2.3-.9 3.4-1.4c1.6-.6 3.1-1.1 4.7-1.6c.1 0 .1 0 .9-.3c.3-.1 .6-.2 .9-.3c.1 0 .1 0 .7-.2c.6-.1 .6-.1 1.2 .2ZM372.1 245.9c.1 0 .2 0 .3 0c-.2 2-.6 3.8-1.1 5.7c-.1 .3-.2 .7-.3 1c-2.5 9.4-5.9 18.8-11.3 27c-.2 .3-.4 .6-.6 .9c-3.6 5.7-8.6 11.1-14.6 14.4c-7.6 4.3-13.1 13.5-17.9 20.6c-.1 .1-.2 .3-.4 .5c-8.6 12.6-15.9 26.6-21.6 40.7c-.3 .8-.6 1.5-.9 2.3c-1.1 2.9-2.3 5.8-3.3 8.8c-.4 1.3-.9 2.5-1.4 3.8c-.6 1.5-1 3-1.5 4.5c-.2 .7-.5 1.4-.8 2.1c-4.9 11-7.5 24.4-9.8 36.3c-1.6 8.3-4.7 15.5-10.7 21.6c-.3 .3-.6 .6-.9 .9c-1.5 1.7-3.2 3.1-5.1 4.4c-.1 .1-.1 .1-.6 .3c-1.6 1.1-3.3 1.4-5.2 1.2c-1.9-.5-3.7-1.1-5.5-1.9c-1.6-.6-3.2-1-4.9-1.4c-.6-.1-1.1-.3-1.7-.4c-.3 0-.5-.1-.8-.1c-.7-.2-.7-.2-1.4-.5c-3.1-1.2-6.7-1.1-10-1.1c-.6 .1-1.3 0-1.9 0c-4.2 0-8 .7-12 1.7c-.4 .1-.8 .2-1.2 .3c-2.2 .6-4.3 1.2-6.4 2.1c-2.6 1.1-5.1 1.8-7.9 .7c-4.5-2.3-8.4-6.4-11.2-10.5c-.2-.4-.5-.7-.7-1.1c-1.3-1.9-2.4-3.9-3.5-6c0-.1 0-.1-.3-.6c-1.3-3-1.9-6.3-2.6-9.5c-1.2-5.9-2.5-11.9-4.3-17.7c-.6-1.9-1.1-3.9-1.6-5.9c-.6-2.3-1.3-4.5-2.1-6.8c-.4-1.1-.8-2.3-1.1-3.5c-.9-3-1.9-6-3-9c-.3-.8-.6-1.7-.9-2.5c-2.4-7-5.2-13.8-8.4-20.5c-.3-.8-.6-1.6-1-2.3c-1.2-2.8-2.5-5.5-3.9-8.2c-.6-.9-1-1.9-1.5-2.9c-1.3-2.6-2.8-5.2-4.3-7.7c-.4-.7-.9-1.5-1.3-2.3c-2.6-4.3-5.4-8.5-8.4-12.6c-.1-.2-.3-.5-.5-.7c-10.1-14-10.1-14-16.4-17.8c-7.1-4.3-12.1-10.8-16.2-18c-.1-.2-.2-.4-.3-.6c-1.7-3-3.1-6.1-4.4-9.3c-.2-.7-.5-1.3-.8-2c-.8-1.6-1.3-3.3-1.9-5c-.1-.3-.2-.6-.3-1c-.7-2.4-1.4-4.9-2-7.4c-.1-.3-.2-.7-.3-1c0-.2 0-.2-.2-.9c-.1-.3-.1-.6-.2-.9c-.1-.7 0-1.2 .2-1.9c.2 .3 .4 .6 .6 1c4.3 6.5 8.8 12.9 13.9 18.8c.9 1.1 1.8 2.2 2.7 3.3c1.3 1.5 2.7 2.9 4.1 4.3c.7 .7 .7 .7 .7 1.3c.2 .2 .2 .2 1.2 .7c0 .2 0 .4 0 .6c.2 .1 .4 .2 .6 .2c.7 .4 1 .7 1.5 1.3c3.4 3.5 7.7 6 12.3 7.6c16.5 5.6 33.4 12.8 41.6 29.2c.5 1.2 1 2.3 1.5 3.4c4.4 9.9 11.7 18.7 22 22.9c4.3 1.4 7.9 .1 12.1-1.2c17.4-5.3 17.4-5.3 27.5-2.1c1 .3 2 .6 3 .8c.6 .2 1.2 .4 1.8 .6c1.6 .5 3.3 .9 4.9 1.4c.2 .1 .5 .1 .8 .2c4.7 1.4 8.4 1.1 12.7-1.2c3-1.8 5.7-4.1 8.3-6.5c.2-.2 .3-.3 .5-.4c2.4-2.2 4.2-4.7 6-7.3c.1-.2 .1-.2 .7-1c1.5-2.2 2.5-4.6 3.5-7.1c1.8-4.3 3.9-8.2 7-11.7c.2-.3 .4-.6 .7-.9c8.2-9.6 21.5-14.5 33.1-18.6c4.2-1.5 7.9-3 11.3-5.9c.3-.2 .6-.5 .9-.7c2-1.7 3.9-3.4 5.7-5.2c.1-.1 .1-.1 .6-.7c2.4-2.4 4.6-5 6.7-7.6c.2-.2 .3-.4 .4-.5c10.9-13.3 10.9-13.3 13.9-19.3ZM154.3 300.6c1.8 .2 3.3 .8 5 1.6c.2 .1 .4 .2 .6 .2c4.9 2.2 9.2 4.7 13 8.4c.2 .3 .5 .5 .8 .7c3.7 3.5 5.9 7.9 8 12.5c1.9 4.1 3.9 7.9 6.9 11.3c.1 .1 .1 .1 .5 .6c3.3 3.7 3.3 3.7 5.1 4.6c.2 .8 .3 1.6 .4 2.4c0 .2 .1 .5 .1 .7c.1 .8 .2 1.6 .3 2.4c1.2 9.9 1.2 9.9 3.1 14.2c.1 .3 .3 .6 .4 .9c2.9 6.7 5.7 12.3 10.9 17.5c0-.3 0-.6 0-.9c0-1.1 0-2.2-.1-3.3c0-.4 0-.9 0-1.3c0-3.2 .2-6.2 .7-9.4c0-.3 .1-.6 .1-1c.6-3.7 1.3-7.4 2.4-11.1c.1 0 .1 0 .7 0c1.9-.1 3.6-.3 5.5-.8c.2-.1 .4-.1 .6-.2c2-.5 4-1.1 6-1.7c7.5-2.2 14-4 21.7-1.9c.5 .1 .9 .2 1.4 .3c2.4 .6 4.8 1.3 7.1 2.1c3.6 1.3 7.2 2.1 11.1 2.2c.7 1.6 1.2 3.1 1.5 4.7c.1 .3 .1 .5 .2 .8c.4 1.8 .7 3.6 1 5.5c0 .2 .1 .5 .1 .7c.5 3.6 .7 7.1 .8 10.7c0 .4 0 .8 0 1.2c0 1 .1 2 .1 3c3.6-4 6.3-8.3 8.7-13.3c.1-.2 .2-.5 .3-.7c3.4-7.2 5.4-15.2 5.7-23.1c.3-1.3 1.6-2 2.6-2.7c5.4-5 8.6-11.3 11.7-17.9c4.8-10 13.6-16.1 23.9-19.8c.7-.1 1.2 0 1.9 .2c-.2 .3-.4 .5-.6 .8c-1.4 2.1-2.9 4.2-4.3 6.4c-.5 .8-1 1.6-1.5 2.4c-3.9 5.9-7.6 12-10.7 18.4c-.4 .8-.8 1.6-1.3 2.4c-2 3.8-3.8 7.7-5.6 11.6c-.5 1.1-1 2.1-1.5 3.1c-.6 1.4-1.2 2.8-1.8 4.3c-.5 1.3-1.1 2.7-1.7 4c-1.6 3.5-2.9 7.1-4.1 10.7c-.6 1.6-1.1 3.2-1.7 4.8c-1.7 4.2-2.9 8.6-4.2 12.9c-.4 1.4-.9 2.8-1.3 4.1c-1.2 3.8-2.2 7.7-3 11.6c-.4 1.4-.7 2.8-1 4.2c-.2 1-.5 2-.7 3c-.1 .5-.2 .9-.3 1.4c-.1 .2-.1 .4-.1 .6c-.4 1.5-.4 1.5-.7 2.2c-.1 .6-.2 1.2-.2 1.8c-.8 5.3-2.9 10.6-6.3 14.8c-.3 .4-.3 .4-.6 1c-.2 0-.5 0-.7 0c0-.3 0-.6 0-.9c-.3-7.4-1.9-14.9-5.8-21.3c-.3-.7-.3-.7-.3-1.3c-.3 0-.5 0-.7 0c0 .4 0 .8 0 1.2c-.8 7.2-3.5 14.3-7.1 20.5c-.2 .3-.4 .7-.6 1c-.4 .7-.8 1.4-1.2 2.1c-1.4-.2-2.7-.5-4-.8c-8.3-2-17.8-1.8-25.9 .6c-.8 .2-1.2 .1-2-.1c-.4-.5-.4-.5-.7-1.1c-.1-.1-.1-.1-.4-.6c-.1-.3-.2-.5-.4-.8c-.1-.2-.2-.5-.4-.7c-1.4-2.8-2.6-5.7-3.7-8.6c0-.2-.1-.4-.2-.6c-.9-2.5-1.6-5-2.2-7.5c0-.3-.1-.5-.2-.8c0-.3-.1-.6-.2-.8c0-.3-.1-.5-.1-.7c-.2-.8-.2-1.5-.2-2.3c-.2 0-.4 0-.6 0c-.1 .2-.1 .4-.2 .7c-.4 1-.9 1.9-1.4 2.9c-3 6.3-4.2 12.7-4.9 19.6c-3.4-3.3-5.2-7.4-6.3-12c-.1-.3-.2-.7-.3-1.1c-.6-2.6-1.2-5.2-1.7-7.8c-1.3-6.2-2.9-12.3-4.8-18.3c-.5-1.6-.9-3.2-1.4-4.8c-.7-2.6-1.5-5.3-2.4-7.9c-.1-.4-.2-.7-.3-1.1c-.6-1.8-1.2-3.5-1.9-5.1c-.3-.8-.5-1.5-.7-2.2c-.3-1.1-.7-2.1-1.2-3.2c-.6-1.6-1.2-3.2-1.8-4.8c-1.4-3.6-2.9-7.1-4.5-10.6c-.2-.5-.5-1.1-.8-1.7c-.1-.4-.3-.8-.5-1.2c-.5-1.2-1-2.3-1.5-3.4c-1.3-3-2.7-5.9-4.3-8.7c-.6-1.2-1.2-2.4-1.8-3.6c-3.5-6.8-7.3-13.3-11.4-19.7c-.2-.3-.3-.5-.5-.8c-1.7-2.6-3.3-5.1-5-7.6c-.4-.6-.4-.6-.4-.9ZM148.8 224.8c1.3 .5 2.6 1.2 3.8 1.9c.3 .2 .5 .3 .8 .4c3.2 1.9 6.4 3.8 9.7 5.8c1.1 .7 2.3 1.4 3.5 2.1c2.4 1.5 4.8 3.1 7.2 4.7c.2 .1 .5 .3 .7 .5c3.2 2.1 6.4 4.3 9.5 6.6c.2 .1 .2 .1 .9 .6c2.2 1.6 4.4 3.3 6.5 5c.3 .1 .5 .3 .7 .5c6.1 4.7 6.1 4.7 8 6.3c.1 0 .1 0 .5 .3c2 1.4 2.6 3.4 3.4 5.6c.1 .3 .3 .7 .4 1c.5 1.1 .9 2.2 1.3 3.3c1 2.6 2 5.2 3.1 7.7c.7 1.7 1.3 3.3 1.8 5c-1-.5-1.6-1-2.3-1.8c-.1-.2-.1-.2-.7-.8c-.2-.2-.4-.5-.7-.8c-9.6-10.7-9.6-10.7-15.6-11.1c-1.2 0-2.3 0-3.5 0c-2.3 0-4.6-.5-6.9-1c-.2 0-.2 0-1.2-.2c-7.9-1.7-13.3-3.6-17.9-10.5c-4.5-7.5-7.7-15.9-10.8-24c0-.2-.1-.4-.2-.7c-.8-2.1-1.6-4.1-2-6.4ZM330.6 224.8c-.7 2.6-1.6 5.2-2.6 7.7c0 .1 0 .1-.2 .6c-1.8 4.8-3.8 9.4-5.8 14c-.1 .2-.1 .2-.4 .9c-1.9 4.2-4 8.2-7.1 11.8c-.1 .2-.3 .5-.5 .8c-1.6 1.8-3.4 2.6-5.7 3.4c-.3 0-.6 .1-.8 .2c-6.6 2.1-13.8 3.7-20.7 4c-4 .3-4 .3-5.4 1.3c-.7 .7-1.2 1.5-1.8 2.4c-.2 0-.4 0-.6 0c-.1 0-.1 0-.3 .5c-.4 .8-.8 1.2-1.4 1.8c-.3 .2-.5 .4-.7 .6c-.2 .2-.5 .4-.7 .6c-.5 .5-1 .9-1.4 1.4c-.3 .2-.5 .4-.7 .6c-.9 .9-1.8 1.7-2.7 2.6c-.2 .1-.2 .1-.8 .8c-.6 .6-.6 .6-.9 1.3c-.2 0-.4 0-.6 0c.6-1.9 1.2-3.8 2-5.6c.2-.5 .4-1.1 .6-1.6c.2-.3 .3-.6 .4-.9c.5-1.3 1-2.6 1.5-3.9c.4-1 .8-2 1.2-3c.5-1 .9-2 1.3-3.1c1-2.6 2.2-4.1 4.4-5.8c.2-.1 .5-.3 .7-.5c.7-.5 1.4-1.1 2.1-1.6c.6-.5 1.2-1 1.8-1.4c.2-.2 .4-.3 .5-.4c1-.8 2-1.6 3-2.3c4.8-3.8 9.7-7.3 14.8-10.8c.2-.1 .5-.3 .7-.5c4.1-2.7 8.1-5.3 12.3-7.8c.2-.2 .5-.3 .7-.5c3.2-1.9 6.4-3.8 9.7-5.6c.3-.2 .7-.4 1-.6c.2-.1 .2-.1 1-.5c.2-.2 .5-.4 .8-.5c.7-.4 .7-.4 1.3-.4ZM210.7 300.4c2.7 .5 4.7 2.2 6.7 3.9c.3 .2 .5 .4 .7 .6c3.1 2.9 5.3 6.6 7.3 10.4c.1 .2 .3 .5 .4 .7c.1 .3 .2 .5 .4 .8c0 .1 0 .1 .3 .6c.1 .2 .1 .4 .2 .5c0 .1 0 .1-.3 .7c-.1-.2-.3-.3-.4-.4c-6.4-5.4-12.1-8.5-20.3-10.2c.1-1.4 .6-2.5 1.3-3.8c.2-.4 .3-.7 .5-1.1c.9-1.3 1.6-2.4 3.2-2.7ZM269.4 300.6c1.5 1.1 2.3 2.2 3.2 3.9c.1 .2 .2 .4 .3 .6c.5 1 .8 1.6 .8 2.6c-.2 .1-.4 .1-.6 .2c-7.4 2.1-13.2 4.6-19 9.7c-.8 .6-.8 .6-1.4 1c.2-1.1 .4-2 1-3c.1-.2 .2-.5 .4-.7c.1-.3 .3-.6 .4-.8c.2-.3 .3-.6 .5-.9c1.2-2.2 2.6-4.2 4.2-6.1c.2-.3 .4-.5 .7-.8c1.2-1.4 1.2-1.4 1.7-2c.3 0 .5 0 .7 0c0-.2 0-.4 0-.6c.7-.5 1.4-.9 2.1-1.4c.2-.1 .4-.3 .6-.4c1.6-1 2.5-1.5 4.4-1.3Z" /></defs>
+        <g fill="currentColor"><rect x="2" y="14" width="32" height="8"/> <rect x="2" y="22" width="8" height="8"/> <rect x="34" y="22" width="8" height="8"/> <rect x="2" y="30" width="8" height="8"/> <rect x="34" y="30" width="8" height="8"/> <rect x="2" y="38" width="8" height="8"/> <rect x="34" y="38" width="8" height="8"/> <rect x="2" y="46" width="8" height="8"/> <rect x="34" y="46" width="8" height="8"/> <rect x="2" y="54" width="8" height="8"/> <rect x="34" y="54" width="8" height="8"/> <rect x="2" y="62" width="32" height="8"/> <rect x="54" y="30" width="8" height="8"/> <rect x="70" y="30" width="16" height="8"/> <rect x="54" y="38" width="16" height="8"/> <rect x="54" y="46" width="8" height="8"/> <rect x="54" y="54" width="8" height="8"/> <rect x="54" y="62" width="8" height="8"/> <rect x="104" y="30" width="24" height="8"/> <rect x="128" y="38" width="8" height="8"/> <rect x="104" y="46" width="32" height="8"/> <rect x="96" y="54" width="8" height="8"/> <rect x="128" y="54" width="8" height="8"/> <rect x="104" y="62" width="32" height="8"/> <rect x="148" y="14" width="8" height="8"/> <rect x="148" y="22" width="8" height="8"/> <rect x="148" y="30" width="8" height="8"/> <rect x="180" y="30" width="8" height="8"/> <rect x="148" y="38" width="8" height="8"/> <rect x="172" y="38" width="8" height="8"/> <rect x="148" y="46" width="24" height="8"/> <rect x="148" y="54" width="8" height="8"/> <rect x="172" y="54" width="8" height="8"/> <rect x="148" y="62" width="8" height="8"/> <rect x="180" y="62" width="8" height="8"/> <rect x="264" y="30" width="32" height="8"/> <rect x="264" y="38" width="8" height="8"/> <rect x="296" y="38" width="8" height="8"/> <rect x="264" y="46" width="8" height="8"/> <rect x="296" y="46" width="8" height="8"/> <rect x="264" y="54" width="8" height="8"/> <rect x="296" y="54" width="8" height="8"/> <rect x="264" y="62" width="8" height="8"/> <rect x="296" y="62" width="8" height="8"/></g>
+        <use href="#mark" transform="translate(194, 10) scale(0.132)" fill="#ffffff" />
+      </svg>
+      <div class="links">
+        <button type="button" class="fire-switch" id="fire-switch" aria-pressed="true">Fire: on</button>
+        <a href="https://github.com/kunalkcube/drakon">GitHub</a>
+      </div>
+    </div>
+
+    <div class="say">
+      <h1>A coding agent in one Rust binary</h1>
+      <p>It works in your terminal with your ChatGPT plan, an API key or a local model. Sessions, settings and keys stay in <code>~/.drakon</code>.</p>
+    </div>
+
+    <div class="perch" id="perch" aria-hidden="true">
+      <svg class="still" viewBox="0 0 480 480"><use href="#mark" fill="#ffffff" /></svg>
+    </div>
+
+    <div class="get">
+      <div class="tabs" role="tablist" aria-label="Operating system">
+        <button type="button" role="tab" id="tab-linux" data-os="linux" aria-controls="panel" aria-selected="true">Linux</button>
+        <button type="button" role="tab" id="tab-mac" data-os="mac" aria-controls="panel" aria-selected="false" tabindex="-1">macOS</button>
+        <button type="button" role="tab" id="tab-windows" data-os="windows" aria-controls="panel" aria-selected="false" tabindex="-1">Windows</button>
+      </div>
+      <div class="panel" id="panel" role="tabpanel" aria-labelledby="tab-linux">
+        <!-- One installer (install.sh at the repository root) for every platform; Windows runs it inside WSL2. -->
+        <code id="command">curl -fsSL https://raw.githubusercontent.com/kunalkcube/drakon/main/install.sh | sh</code>
+        <button type="button" class="copy" id="copy" aria-live="polite">Copy install command</button>
+      </div>
+      <p class="note" id="note">x86_64 and arm64, glibc 2.35 or newer. Installs to ~/.local/bin after checking its checksum.</p>
+    </div>
+
+    <div class="window" id="window">
+      <img src="screenshot.png" width="1041" height="593" alt="Drakon in a terminal: its logo, a short greeting answered by the model, and the next task typed in the message box while a small dragon looks over it" />
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const LOGO = $("mark").getAttribute("d");
+    const WIDE = 480;  // the logo is 480 across and 471 down, from 0, 0
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let flareAt = -1e9;
+
+    /* ---- Install ---- */
+    const NOTES = {
+      linux: "x86_64 and arm64, glibc 2.35 or newer. Installs to ~/.local/bin after checking its checksum.",
+      mac: "Apple silicon and Intel. Installs to ~/.local/bin after checking its checksum.",
+      windows: "Run it inside WSL2. No WSL yet? In PowerShell: wsl --install, then restart.",
+    };
+    const tabs = [...document.querySelectorAll("[role=tab]")];
+
+    function choose(os) {
+      for (const tab of tabs) {
+        const on = tab.dataset.os === os;
+        tab.setAttribute("aria-selected", on);
+        tab.tabIndex = on ? 0 : -1;
+      }
+      $("panel").setAttribute("aria-labelledby", "tab-" + os);
+      $("note").textContent = NOTES[os];
+    }
+    tabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => choose(tab.dataset.os));
+      tab.addEventListener("keydown", (e) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        const next = tabs[(i + step + tabs.length) % tabs.length];
+        choose(next.dataset.os);
+        next.focus();
+      });
+    });
+    const system = (navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
+    choose(system.startsWith("win") ? "windows" : system.startsWith("mac") ? "mac" : "linux");
+
+    let copied;
+    $("copy").addEventListener("click", async () => {
+      let ok = true;
+      try {
+        await navigator.clipboard.writeText($("command").textContent);
+      } catch {
+        // Not allowed here: select the command, so that it can be copied by hand if the old way fails too.
+        getSelection().selectAllChildren($("command"));
+        ok = document.execCommand("copy");
+      }
+      if (ok) flareAt = performance.now();
+      $("copy").textContent = ok ? "Copied. Paste it in your terminal" : "Selected. Copy it with your keyboard";
+      clearTimeout(copied);
+      copied = setTimeout(() => ($("copy").textContent = "Copy install command"), 2600);
+    });
+
+    const icon = document.createElement("link");
+    icon.rel = "icon";
+    icon.href = "data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -35 540 540"><rect x="-30" y="-35" width="540" height="540" fill="#080706"/><path fill="#fff" fill-rule="evenodd" d="${LOGO}"/></svg>`);
+    document.head.append(icon);
+
+    /* ---- The dragon and its fire: one pixel of the canvas is one dot ---- */
+    const VERTEX = "attribute vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }";
+    const FRAGMENT = `
+      precision highp float;
+      uniform vec2 size;      // dots across and down
+      uniform vec4 terminal;  // left, top, right, bottom of the window, in dots
+      uniform vec3 mark;      // the logo: centre, top and width, in dots
+      uniform vec2 look;      // where the head is turned, -1 to 1
+      uniform float t, lit, flare, shut;
+      uniform sampler2D logo; // red: the logo, green: its eyes, blue: the space around it
+
+      float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float noise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
+      }
+      float cloud(vec2 p) { return .5 * noise(p) + .28 * noise(p * 2.1 + 7.) + .15 * noise(p * 4.3 + 3.) + .07 * noise(p * 8.7); }
+
+      vec3 burn(float h) {
+        vec3 c = mix(vec3(.031, .027, .024), vec3(.42, .06, .015), smoothstep(.02, .3, h));
+        c = mix(c, vec3(.96, .30, .04), smoothstep(.28, .62, h));
+        return mix(c, vec3(1., .74, .26), smoothstep(.62, 1., h));
+      }
+
+      void main() {
+        vec2 at = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
+        float aside = max(terminal.x - at.x, at.x - terminal.z);  // how far outside the window's sides
+        float out_ = step(0., aside);
+        float middle = exp(-pow((at.x - mark.x) / (mark.z * .42), 4.));
+        float room = max(terminal.x, 1.);
+        float high = mix(
+          mix(mark.z * .035, mark.z * .60, middle),
+          (size.y - terminal.y) * mix(.84, .40, clamp(aside / room, 0., 1.)), out_);
+        high *= lit * (1. + .55 * flare);
+        float up = (mix(terminal.y, size.y, out_) + 2. - at.y) / max(high, .01);
+
+        vec2 q = vec2(at.x * .062, at.y * .036 + t * 1.25);
+        float licks = cloud(q + vec2(1.4 * cloud(q * .8 + vec2(3., t * .35)), 0.));
+        float heat = clamp(licks * 1.9 + mix(.22, .12, out_) - up * 1.12, 0., 1.) * step(.001, lit);
+        heat = floor(heat * 8.) / 8.;
+
+        // Sparks leave the fire and go out on their way up.
+        for (int i = 0; i < 2; i++) {
+          float wide = i == 0 ? 11. : 17., n = floor(at.x / wide), h = hash(vec2(n, float(i) + 1.));
+          float age = fract(h * 7. + t * (.07 + .09 * h));
+          vec2 spark = vec2((n + .5) * wide + sin(age * 11. + h * 20.) * 3., mix(size.y, terminal.y * .12, age));
+          vec2 off = abs(at - spark);
+          heat = max(heat, step(max(off.x, off.y), .5) * (1. - age) * .9 * lit * step(h, .72)
+            * max(middle, step(terminal.y, at.y)));  // none behind the words
+        }
+        vec3 colour = burn(heat);
+
+        // The snout is nearer than the horns, so a turn of the head moves it further.
+        vec2 p = vec2((at.x - mark.x) / mark.z, (at.y - mark.y) / mark.z);
+        float near = exp(-p.x * p.x * 16.) * smoothstep(.2, .75, p.y) - .35 * (1. - smoothstep(0., .45, p.y));
+        p -= look * vec2(.10, .045) * near;
+        if (abs(p.x) < .5 && p.y > 0. && p.y < 1.) {
+          vec3 dragon = texture2D(logo, vec2(p.x + .5, p.y)).rgb;
+          colour = mix(colour, vec3(.031, .027, .024), .92 * smoothstep(.12, .5, dragon.b));
+          float eye = step(.5, dragon.g);
+          colour = mix(colour, burn(.46 + .22 * noise(vec2(at.x * .3, at.y * .3 + t * 4.)) + .4 * flare), eye);
+          colour = mix(colour, vec3(.965, .953, .933), max(step(.5, dragon.r), eye * shut));
+        }
+        gl_FragColor = vec4(colour, 1.);
+      }`;
+
+    function light() {
+      const canvas = $("fire");
+      const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "low-power" });
+      if (!gl) return false;
+      const program = gl.createProgram();
+      for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.error(gl.getProgramInfoLog(program), ...gl.getAttachedShaders(program).map((s) => gl.getShaderInfoLog(s)));
+        return false;
+      }
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.bindAttribLocation(program, 0, "at");
+      gl.vertexAttribPointer(gl.getAttribLocation(program, "at"), 2, gl.FLOAT, false, 0, 0);
+      const set = {};
+      for (const name of ["size", "terminal", "mark", "look", "t", "lit", "flare", "shut"]) set[name] = gl.getUniformLocation(program, name);
+
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture());
+      for (const [key, value] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR]])
+        gl.texParameteri(gl.TEXTURE_2D, key, value);
+
+      let dots, centre;
+      function fit() {
+        const stage = canvas.parentElement.getBoundingClientRect();
+        const win = $("window").getBoundingClientRect(), perch = $("perch").getBoundingClientRect();
+        const beside = perch.top < $("copy").getBoundingClientRect().top;
+        const top = beside ? 14 : perch.top - stage.top + 6;
+        const width = Math.min(perch.width * (beside ? 0.98 : 1), (win.top - stage.top - top) / 0.64);
+        const p = Math.min(7, Math.max(4, Math.round(width / 96)));
+        document.documentElement.style.setProperty("--p", p + "px");
+        canvas.width = Math.ceil(stage.width / p);
+        canvas.height = Math.ceil(stage.height / p);
+        canvas.style.width = canvas.width * p + "px";
+        canvas.style.height = canvas.height * p + "px";
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        const x = perch.left + perch.width / 2, y = win.top - stage.top - width * 0.64;
+        gl.uniform2f(set.size, canvas.width, canvas.height);
+        gl.uniform4f(set.terminal, win.left / p, (win.top - stage.top) / p, win.right / p, (win.bottom - stage.top) / p);
+        dots = { x: Math.round(x / p), y: y / p, width: width / p };
+        centre = { x, y: y + width * 0.5 };
+      }
+
+      // The head looks where the pointer is, and around by itself when nothing moves, as it does in the terminal.
+      const LOOK = [[0, 0], [0.5, -1], [2.2, -1], [3.1, 1], [4.8, 1], [5.3, 0], [9, 0]];
+      let pointer = null, movedAt = -1e9;
+      const head = [0, 0];
+      addEventListener("pointermove", (e) => { pointer = e; movedAt = performance.now(); }, { passive: true });
+      function wanted(now) {
+        if (pointer && now - movedAt < 5000) {
+          const soft = (v) => v / (0.35 + Math.abs(v));
+          return [soft((pointer.clientX - centre.x) / innerWidth) * 1.4, soft((pointer.clientY - centre.y) / innerHeight) * 1.4];
+        }
+        const s = (now / 1000) % 9, i = LOOK.findIndex(([end]) => s < end);
+        const [from, a] = LOOK[i - 1], [to, b] = LOOK[i];
+        return [a + ((b - a) * (s - from)) / (to - from), 0];
+      }
+
+      let burning = !still, frame = 0, last = 0, lit = still ? 1 : 0, clock = 40;
+      const began = performance.now();
+      function draw(now) {
+        const passed = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        clock += passed;
+        lit += ((burning || still ? 1 : 0) - lit) * Math.min(1, passed * 2.6);
+        const goal = still ? [0, 0] : wanted(now);
+        for (const i of [0, 1]) head[i] += (goal[i] - head[i]) * Math.min(1, passed * 7);
+        const risen = still ? 1 : 1 - Math.pow(1 - Math.min(1, (now - began) / 900), 3);
+        gl.uniform3f(set.mark, dots.x, dots.y + (1 - risen) * dots.width * 0.66, dots.width);
+        gl.uniform2f(set.look, ...head);
+        gl.uniform1f(set.t, clock);
+        gl.uniform1f(set.lit, still ? 1 : lit);
+        gl.uniform1f(set.flare, still ? 0 : Math.max(0, 1 - (now - flareAt) / 1500));
+        gl.uniform1f(set.shut, !still && clock % 4.7 < 0.15 ? 1 : 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      function run(now) {
+        frame = requestAnimationFrame(run);
+        if (now - last >= 30) draw(now);  // about 30 pictures a second
+      }
+      $("fire-switch").addEventListener("click", () => {
+        burning = !burning;
+        $("fire-switch").textContent = burning ? "Fire: on" : "Fire: off";
+        $("fire-switch").setAttribute("aria-pressed", burning);
+        // Out: the flames sink, then everything rests.
+        if (burning) { if (!frame) run(performance.now()); }
+        else setTimeout(() => { if (!burning) { cancelAnimationFrame(frame); frame = 0; } }, 1800);
+      });
+      canvas.addEventListener("webglcontextlost", () => document.body.classList.add("no-fire"));
+      new ResizeObserver(() => { fit(); draw(performance.now()); }).observe(canvas.parentElement);
+      fit();
+      if (still) draw(0); else run(began);
+      return true;
+    }
+
+    /** The logo as a picture: itself in red, its eyes in green, and the space around it in blue. */
+    function picture() {
+      const side = 512, scale = side / WIDE;
+      const layer = (paint) => {
+        const c = Object.assign(document.createElement("canvas"), { width: side, height: side }).getContext("2d", { willReadFrequently: true });
+        c.fillStyle = "#fff";
+        paint(c);
+        return c.getImageData(0, 0, side, side);
+      };
+      const logo = (c) => { c.setTransform(scale, 0, 0, scale, 0, 0); c.fill(new Path2D(LOGO), "evenodd"); };
+      const itself = layer(logo);
+      const around = layer((c) => { c.filter = "blur(7px)"; logo(c); });
+      const eyes = (x, y) => y > 0.465 && y < 0.60 && Math.abs(Math.abs(x - 0.5) - 0.124) < 0.068;
+      for (let i = 0; i < side * side; i++) {
+        const on = itself.data[i * 4 + 3];
+        itself.data[i * 4] = on;
+        itself.data[i * 4 + 1] = eyes((i % side) / side, Math.floor(i / side) / side) ? 255 - on : 0;
+        itself.data[i * 4 + 2] = around.data[i * 4 + 3];
+        itself.data[i * 4 + 3] = 255;
+      }
+      return itself;
+    }
+
+    if (!light()) document.body.classList.add("no-fire");
+  </script>
+</body>
+</html>

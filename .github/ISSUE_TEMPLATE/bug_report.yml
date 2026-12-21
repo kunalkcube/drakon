@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Drakon does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go to a private report instead: see SECURITY.md.
+        Please remove API keys, tokens and private URLs from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. drakon -p "..."
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Drakon version
+      description: Output of `drakon --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: frontend
+    attributes:
+      label: Where
+      options:
+        - Interactive TUI
+        - Headless (-p / --json)
+        - ACP (editor integration)
+        - A subcommand
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and model
+      placeholder: openai-responses / gpt-..., anthropic / claude-..., openai-chat via OpenRouter, ...
+  - type: input
+    id: os
+    attributes:
+      label: OS and terminal
+      placeholder: Ubuntu 24.04, Ghostty / macOS 15, iTerm2 / Windows 11, WSL2 Ubuntu, Windows Terminal
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `drakon doctor`
+      description: Offline self-check. It is meant to leave secrets out; read it before pasting anyway.
+      render: text

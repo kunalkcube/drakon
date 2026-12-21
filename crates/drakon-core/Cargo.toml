@@ -1,0 +1,36 @@
+[package]
+name = "drakon-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Drakon domain state: sessions, settings, connections, shadow-git snapshots, hooks and stats."
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[dependencies]
+drakon-runtime.workspace = true
+nix = { workspace = true, features = ["dir"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+dirs.workspace = true
+fs2.workspace = true
+walkdir.workspace = true
+image.workspace = true
+regex.workspace = true
+url.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
