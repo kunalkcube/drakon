@@ -61,7 +61,7 @@ thiserror = "2"
 dirs = "6"
 fs2 = "0.4"
 walkdir = "2"
-nix = { version = "0.29", features = ["process", "signal", "term", "ioctl", "fs", "user"] }
+nix = { version = "0.32", features = ["process", "signal", "term", "ioctl", "fs", "user"] }
 ratatui = "0.29"
 crossterm = { version = "0.28", features = ["event-stream"] }
 pulldown-cmark = "0.13"
