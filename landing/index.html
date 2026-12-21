@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <title>Drakon — Local-first coding agent in Rust</title>
+  <meta name="description" content="One Rust binary: interactive TUI, headless CLI, ACP stdio server, and MCP client, for Linux, macOS and Windows through WSL2. Everything stays under ~/.drakon." />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Pixel&display=swap" />
+  <style>
+    @font-face {
+      font-family: "Geist Pixel";
+      src: url("https://cdn.jsdelivr.net/npm/geist@latest/dist/fonts/geist-pixel/GeistPixel-Square.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #070707;
+      --ink: #ededeb;
+      --ink-2: #9c9c97;
+      --ink-3: #63635f;
+      --ink-4: #383835;
+      --line: rgba(255, 255, 255, 0.10);
+      --line-strong: rgba(255, 255, 255, 0.28);
+      --white: #ffffff;
+      --font: "Geist Pixel", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font);
+      font-variation-settings: "ELSH" 1;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+    }
+
+    ::selection {
+      background: var(--white);
+      color: var(--bg);
+    }
+
+    /* Subtle analog matte grain */
+    .grain {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0.028;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    /* Dual-depth white & grey fire-flake canvases */
+    #flakes-back,
+    #flakes-front {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      display: block;
+    }
+
+    #flakes-back { z-index: 1; }
+    #flakes-front { z-index: 3; }
+
+    /* Single-section full-bleed split (no navbar, no traditional site chrome) */
+    .stage {
+      position: relative;
+      z-index: 2;
+      min-height: 100dvh;
+      display: grid;
+      grid-template-columns: minmax(430px, 48%) minmax(0, 1fr);
+    }
+
+    /* ============ LEFT: CUSTOM SVG WORDMARK + INSTALL COMMANDS ============ */
+    .left {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(28px, 4.4vw, 56px) clamp(24px, 4vw, 52px);
+      border-right: 1px solid var(--line);
+      background: rgba(7, 7, 7, 0.56);
+      min-width: 0;
+    }
+
+    .left-main {
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(26px, 3.8vh, 42px);
+      max-width: 540px;
+      width: 100%;
+    }
+
+    .identity {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .wordmark-wrap {
+      margin: 0;
+      line-height: 0;
+      width: fit-content;
+    }
+
+    .wordmark {
+      display: block;
+      width: clamp(220px, 28vw, 332px);
+      height: auto;
+      color: var(--ink);
+      overflow: visible;
+      cursor: default;
+    }
+
+    .wordmark .wm-emblem {
+      transition: filter 0.25s ease;
+    }
+
+    .wordmark:hover .wm-emblem {
+      filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.42));
+    }
+
+    .lead {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--ink-2);
+      letter-spacing: 0.01em;
+      max-width: 44ch;
+    }
+
+    .lead strong {
+      color: var(--ink);
+      font-weight: 400;
+    }
+
+    .lead code {
+      font-family: inherit;
+      color: var(--ink);
+    }
+
+    /* Single install box with top-right linux / win / mac tabs */
+    .install-box {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+    }
+
+    .install-tabs {
+      display: inline-flex;
+      align-self: flex-end;
+      margin-bottom: -1px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .os-tab {
+      position: relative;
+      padding: 7px 13px 8px;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-left: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: rgba(7, 7, 7, 0.84);
+      color: var(--ink-3);
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: color 0.14s ease, background 0.14s ease;
+    }
+
+    .os-tab:last-child {
+      border-right: 1px solid var(--line);
+    }
+
+    .os-tab::before {
+      content: "";
+      position: absolute;
+      top: -1px;
+      left: -1px;
+      right: -1px;
+      height: 2px;
+      background: transparent;
+      transition: background 0.14s ease;
+    }
+
+    .os-tab:hover {
+      color: var(--ink);
+    }
+
+    .os-tab.active {
+      background: #0b0b0b;
+      border-bottom-color: #0b0b0b;
+      color: var(--white);
+    }
+
+    .os-tab.active::before {
+      background: var(--white);
+    }
+
+    .os-tab:focus-visible {
+      outline: 1px solid var(--white);
+      outline-offset: -1px;
+      z-index: 3;
+    }
+
+    .install-panel {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 14px;
+      padding: 16px 16px 16px 18px;
+      width: 100%;
+      border: 1px solid var(--line);
+      background: #0b0b0b;
+      color: inherit;
+      font-family: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .install-panel:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .install-panel.copied {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .install-panel:focus-visible {
+      outline: 1px solid var(--white);
+      outline-offset: -1px;
+    }
+
+    /* The whole command stays visible: it wraps, at any character if the URL needs it, rather than hiding off the edge. */
+    .os-cmd {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+
+    .os-prompt {
+      color: var(--ink-3);
+      user-select: none;
+      flex: none;
+    }
+
+    .os-copy {
+      font-size: 12px;
+      color: var(--ink-3);
+      padding: 4px 8px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+      transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .install-panel:hover .os-copy {
+      color: var(--ink);
+      border-color: var(--line);
+    }
+
+    .install-panel.copied .os-copy {
+      background: var(--white);
+      color: var(--bg);
+      border-color: var(--white);
+    }
+
+    .install-note {
+      margin: 10px 0 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--ink-3);
+    }
+
+    .quiet-meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding-top: 22px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+    }
+
+    .quiet-meta a {
+      color: var(--ink-2);
+      text-decoration: none;
+      border-bottom: 1px solid transparent;
+      padding-bottom: 1px;
+      transition: color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .quiet-meta a:hover {
+      color: var(--white);
+      border-bottom-color: var(--white);
+    }
+
+    .dot {
+      color: var(--ink-4);
+      user-select: none;
+    }
+
+    /* ============ RIGHT: FULL-BLEED INTERACTIVE ASCII DRAKON LOGO ============ */
+    .right {
+      position: relative;
+      min-width: 0;
+      min-height: 360px;
+      overflow: hidden;
+      background: rgba(7, 7, 7, 0.22);
+      cursor: crosshair;
+    }
+
+    #ascii-drakon {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Responsive layout for narrow viewports */
+    @media (max-width: 920px) {
+      .stage {
+        grid-template-columns: minmax(0, 1fr);
+        min-height: auto;
+      }
+
+      .left {
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+        padding: 32px 22px 26px;
+      }
+
+      .right {
+        min-height: 380px;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .install-panel {
+        padding: 14px 12px 14px 14px;
+        gap: 10px;
+      }
+
+      .os-tab {
+        padding: 6px 11px 7px;
+      }
+    }
+
+    @media (min-width: 921px) and (min-height: 620px) {
+      body {
+        height: 100dvh;
+        overflow: hidden;
+      }
+
+      .stage {
+        height: 100dvh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="flakes-back" aria-hidden="true"></canvas>
+
+  <main class="stage">
+    <!-- LEFT: CUSTOM SVG WORDMARK + LINUX / MACOS / WINDOWS INSTALL -->
+    <section class="left" aria-label="Install Drakon">
+      <div class="left-main">
+        <header class="identity">
+          <h1 class="wordmark-wrap" id="wordmark-trigger">
+          <svg class="wordmark" viewBox="0 0 314 84" role="img" aria-label="Drakon">
+            <title>Drakon</title>
+            <defs>
+              <path id="drakon-mark" fill-rule="evenodd" d="M479.7 .3c-.3 .3-.6 .6-.9 1c-.2 .1-.4 .3-.6 .5c-.6 .6-1.2 1.1-1.8 1.7c-1.5 1.3-2.9 2.6-4.3 4.1c-.3 .2-.5 .5-.8 .7c-1.3 1.4-2.6 2.7-3.8 4.2c-.6 .6-1.2 1.3-1.9 1.9c-1 1-2 2.1-3 3.2c-.7 .8-1.4 1.6-2.1 2.3c-1.2 1.4-2.5 2.8-3.7 4.2c-.1 .1-.1 .1-.4 .5c-2.2 2.5-4.3 5.1-6.3 7.7c-.6 .7-1.1 1.3-1.6 2c-7 8.7-13.4 18.1-19.1 27.7c-.4 .7-.9 1.5-1.3 2.2c-1.5 2.5-2.8 5-4.1 7.6c-.3 .5-.6 1.1-.9 1.7c0 .2 0 .2-.4 1c-.4 .7-.7 1.4-1.1 2.1c-2.4 4.7-4.5 9.6-6.2 14.6c-.2 .5-.4 .9-.5 1.3c-.5 1.3-.9 2.6-1.4 4c-.2 .7-.5 1.3-.7 2c-3.1 8.1-4.3 16.9-5.3 25.5c-.2 1.1-.4 2.1-.6 3.2c-.2 .6-.3 1.2-.4 1.8c-1 6.3-2.9 12.6-5.4 18.5c-.1 .3-.2 .6-.3 .8c-3 7.5-6.4 14.6-10.5 21.5c-.1 .2-.3 .5-.4 .8c-2.8 4.6-5.9 9.1-9.2 13.4c-.1 .2-.2 .3-.4 .5c-3.2 4.2-6.6 8.4-10.2 12.3c-.9 .9-1.7 1.8-2.5 2.7c-.4 .4-.8 .9-1.2 1.3c-8.5 9.3-12.6 22.8-14.7 35.1c0 .1 0 .1-.1 .7c-.2 1.3-.3 2.6-.3 4c1.3-1.6 2.6-3.2 3.8-4.8c.3-.5 .7-.9 1-1.3c2.2-2.8 4.3-5.7 6.4-8.6c.6-.7 1.1-1.5 1.7-2.2c.2-.3 .3-.5 .5-.8c.4-.4 .7-.9 1.1-1.4c.9-1.3 1.9-2.6 2.8-3.8c.2-.3 .4-.6 .5-.8c.4-.6 .8-1.1 1.1-1.6c1.8-2.4 3.9-3.5 6.7-4.5c4.2-1.6 8.2-3.6 12.2-5.7c.5-.3 1-.6 1.5-.8c7.7-4.2 15-9.2 21.5-14.9c.7-.6 1.4-1.2 2.1-1.8c3.7-3 7.1-6.4 10.4-9.7c.2-.2 .3-.3 .5-.5c.4-.4 .9-.8 1.3-1.3c.2-.2 .5-.5 .8-.7c.5-.7 .5-.7 .8-1.3c.2 0 .4 0 .7 0c0-.2 .1-.3 .2-.5c.4-.8 1-1.4 1.6-2.1c4.3-4.7 8.1-9.8 11.8-15c.1-.2 .1-.2 .7-1c.7-1 1.4-2 2.1-3c.1-.2 .2-.4 .3-.6c1.9-2.6 3.6-5.4 5.2-8.2c.2-.3 .3-.5 .5-.8c.1-.2 .2-.4 .4-.7c.3-.5 .8-1 1.3-1.5c.4 10.5-1.1 21-2.8 31.3c0 .2-.1 .5-.1 .8c-.7 4.1-1.7 8.1-2.8 12.1c-.4 1.6-.8 3.1-1.1 4.7c-1.3 5.7-3.6 11.1-5.8 16.6c-.3 .8-.6 1.6-1 2.5c-3.2 8.4-7.8 16.5-13 23.9c-.3 .3-.5 .7-.8 1.1c-1.7 2.4-3.5 4.7-5.4 6.9c-.2 .2-.4 .4-.5 .6c-4.8 5.5-4.8 5.5-7.5 7.8c-.7 .6-1.4 1.3-2.1 1.9c-1.9 1.8-3.9 3.5-6 5.2c-3.7 3-7.4 6.1-10.8 9.6c-1.4 1.4-1.4 1.4-2.1 2c-1.7 1.7-3.2 3.6-4.6 5.5c-.4 .4-.7 .9-1.1 1.3c-3.2 4.3-5.6 9.1-7.7 14.1c3.1-.2 6-.8 9-1.6c.1 0 .1 0 .9-.2c.9-.2 1.8-.5 2.8-.7c.3-.1 .6-.2 .9-.2c2-.6 3.9-1.2 5.9-2c.4-.1 .8-.3 1.3-.4c4.3-1.6 8.5-3.7 12.6-5.8c1.1-.5 2.2-1.1 3.4-1.6c.4-.2 .8-.4 1.2-.6c.7-.4 1.5-.8 2.2-1.2c-1.7 8.3-9.3 17-14.5 23.5c-.2 .3-.4 .6-.7 .9c-4.5 5.7-9.9 11.4-15.7 15.8c-.2 .2-.4 .4-.7 .6c-8.3 6.9-17.9 11.5-28 15.3c-7.1 2.8-13.8 6.6-19.5 11.7c-.2 .1-.4 .3-.6 .4c-1.5 1.4-3 2.8-4.4 4.2c-.2 .2-.4 .4-.6 .6c-1.5 1.5-2.9 3.1-4.2 4.7c-.4 .5-.7 .9-1.1 1.3c-1.6 2-3.1 4-4.5 6.2c-.2 .3-.5 .6-.7 .9c-4.5 7-8.5 14.5-11.5 22.3c-.3 .9-.6 1.7-1 2.6c-1.4 3.8-2.7 7.5-3.7 11.4c-.3 .9-.6 1.9-.8 2.8c-.7 2.2-1.2 4.4-1.7 6.7c-.2 1.1-.4 2.1-.7 3.1c-.5 2.3-.9 4.6-1.3 7c-.1 .3-.1 .6-.2 .8c-.2 1-.3 2-.5 3c0 .3-.1 .7-.2 1c-.3 2.1-.4 4.2-.5 6.3c-.1 5.6-.2 9.5-4 13.9c-.8 1-1.5 2.1-2.2 3.2c-.6 .8-1.2 1.6-1.7 2.4c-.2 .2-.3 .5-.5 .7c-1.7 2.5-3.5 5-5.4 7.3c-.2 .3-.3 .5-.5 .7c-1.5 2-3.2 4-4.9 5.9c-.5 .5-.9 1.1-1.4 1.7c-.9 1.1-1.9 2.1-2.8 3.2c-.1 .1-.1 .1-.5 .5c-.4 .6-.9 1.1-1.3 1.6c-.3 .3-.6 .6-.9 .9c-.7 .7-.7 .7-1.9 .7c-.7-.6-.7-.6-1.5-1.3c-6.5-6.3-15.2-8.9-23.9-10.4c-.3-.1-.6-.2-.9-.2c-11-1.6-24.6 .4-33.8 7.1c-2.1 1.7-4.1 3.5-6.1 5.4c-3.2-2.5-5.8-5.8-8.4-8.9c-.2-.4-.5-.8-.8-1.1c-2.1-2.6-4.1-5.2-6.1-7.9c-.5-.6-1-1.3-1.4-1.9c-2.9-3.8-5.6-7.8-8.2-11.8c0-.1 0-.1-.4-.7c-.1-.2-.2-.3-.3-.5c-.4-.6-.4-.6-.9-1.1c-.5-.8-.6-1.3-.6-2.2c0-.3-.1-.6-.1-.9c0-.3 0-.6 0-.9c-.1-.2-.1-.2-.1-1c-.1-1.1-.2-2.1-.2-3.2c-.3-4.5-.7-8.8-1.6-13.2c-.1-.7-.2-1.3-.3-2c-1.5-8.4-3.6-16.6-6.5-24.7c-.3-.8-.5-1.6-.8-2.4c-1.5-4.3-3.4-8.3-5.4-12.4c-.1-.3-.2-.5-.4-.8c-4-8.5-9.2-16.5-15.6-23.5c-.4-.5-.9-1-1.3-1.5c-8-9.1-18.6-14.9-29.8-19.1c-8.4-3.2-16-7.7-23.1-13.2c-.3-.3-.7-.6-1.1-.9c-1.8-1.4-3.5-2.8-5.1-4.4c-.6-.6-1.2-1.2-1.8-1.7c-1.9-1.6-3.7-3.4-5.3-5.3c-.7-.8-1.5-1.6-2.2-2.4c-1.8-2-3.5-4.1-5-6.3c-.5-.7-.9-1.3-1.4-1.9c-3.8-5.2-7-10.7-9.9-16.4c-.2-.2-.3-.5-.4-.7c-.3-.5-.3-.5 .1-1.5c.1 .1 .1 .1 .8 .6c5.6 3.4 11.8 6.5 18 8.7c.1 0 .1 0 .6 .2c1.6 .6 3.1 1.1 4.7 1.7c.2 0 .4 .1 .6 .2c4.8 1.6 9.8 2.3 14.8 2.9c-2.2-6.2-5.6-12.1-9.9-17.1c-.1-.1-.1-.1-.7-.8c-3.2-4-6.8-7.7-10.8-10.9c-1-.7-1.9-1.5-2.8-2.3c-1.3-1.1-2.5-2.1-3.7-3.1c-.6-.5-1.2-.9-1.7-1.4c-.2-.1-.4-.3-.5-.4c-2.3-1.9-4.4-3.8-6.5-5.9c-.1-.1-.1-.1-.6-.6c-1.4-1.4-2.6-2.8-3.9-4.2c-.1-.2-.1-.2-.8-1c-3.5-4-6.6-8.4-9.4-13c-.3-.6-.6-1.1-1-1.7c-.6-.9-1.2-1.9-1.8-2.9c-.2-.3-.3-.6-.5-.9c-3.9-6.5-6.7-13.4-9.3-20.4c-.1-.3-.2-.5-.3-.7c-1.5-4.1-2.9-8.2-4.1-12.3c0-.3-.1-.6-.2-.9c-1.8-6.7-3.2-13.5-4.3-20.4c-.1-.9-.3-1.7-.4-2.6c-1.4-8-1.8-16.2-1.6-24.4c1 1 1.6 1.9 2.3 3.1c4.8 8.6 10.9 16.6 17.1 24.2c.3 .5 .7 1 1.1 1.4c1.7 2.2 3.5 4.1 5.4 6.1c1.1 1.1 2.1 2.3 3.2 3.5c1.3 1.5 2.8 2.9 4.2 4.2c.2 .2 .4 .4 .6 .5c2.1 2 4.2 3.8 6.4 5.6c.8 .6 1.6 1.2 2.3 1.9c9.7 7.8 20.4 14.3 31.9 19.1c.4 .2 .8 .3 1.2 .5c2.4 1 2.4 1 3.2 1.3c3.3 1.2 5.4 5.7 7.4 8.5c1.6 2.4 3.3 4.7 5.1 7c.7 .9 1.4 1.8 2 2.7c1.6 2 3.2 4.1 4.7 6.2c1.2 1.4 2.3 2.9 3.3 4.4c-.1-3-.6-5.8-1.2-8.7c0-.1 0-.1-.2-.7c-.9-4.1-2.1-8.2-3.5-12.2c-.1-.2-.2-.5-.2-.7c-.9-2.5-2-4.9-3.2-7.4c-.1-.1-.1-.1-.5-1c-1.8-3.9-4.4-7-7.2-10.1c-.4-.4-.7-.8-1.1-1.2c-.7-.9-1.5-1.7-2.3-2.5c-1.6-1.7-3-3.5-4.4-5.3c-.8-1-1.5-1.9-2.4-2.8c-1.2-1.4-2.3-3-3.4-4.6c-.4-.5-.8-1.1-1.2-1.6c-7.3-10-13.6-20.8-18-32.4c-.2-.3-.3-.7-.4-1c-1.7-4.5-3.3-8.9-4.6-13.5c0-.3-.1-.6-.2-.9c-1.3-4.8-2-9.7-2.7-14.6c-.9-6.7-1.9-13.3-4.2-19.7c-.5-1.2-.9-2.5-1.3-3.7c-.6-1.7-1.2-3.4-1.8-5.1c-.1-.2-.1-.4-.2-.7c-2.1-6-4.8-11.9-7.8-17.5c-.2-.3-.3-.6-.5-.9c-2.2-4.3-4.6-8.5-7.1-12.7c-.4-.6-.8-1.2-1.2-1.9c-2.2-3.6-4.6-7-7-10.5c-.2-.2-.3-.5-.5-.7c-2-2.9-4.1-5.8-6.3-8.6c-.4-.5-.7-.9-1.1-1.4c-1.8-2.4-3.7-4.7-5.6-7c-.4-.5-.7-1-1.1-1.4c-3-3.7-6.2-7.3-9.4-10.8c-.9-.9-1.7-1.8-2.5-2.7c-1.2-1.3-2.4-2.5-3.6-3.6c-.5-.6-.5-.6-.5-1.2c-.4-.2-.8-.4-1.2-.6c0-.2 0-.4 0-.6c-.3 0-.5 0-.7 0c-1.4-1.4-1.4-1.4-1.8-2.5c-.4-.2-.8-.4-1.3-.6c-.4-.4-.9-.9-1.3-1.3c-.2-.2-.4-.4-.6-.6c-.5-.6-.5-.6-.5-1.2c-.2-.1-.4-.2-.6-.3c-.8-.4-1.1-.9-1.6-1.6c2.2 .4 4.2 1 6.3 1.7c.3 .1 .6 .2 1 .3c6.1 2.2 12.2 4.6 18.2 7.3c.3 .2 .6 .3 1 .5c.6 .3 1.3 .6 1.9 .9c.6 .3 1.2 .6 1.8 .8c4.1 1.9 8.1 4 12 6.3c1 .6 2 1.1 3 1.7c2.6 1.4 5 2.9 7.4 4.5c.9 .6 1.7 1.2 2.6 1.8c4.7 3.1 9.2 6.3 13.5 9.9c.8 .7 1.6 1.3 2.4 2c1.4 1.1 2.8 2.3 4.1 3.6c.5 .4 .9 .8 1.4 1.2c1.8 1.6 3.6 3.3 5.3 5c.5 .5 1 1 1.5 1.5c1.8 1.8 3.5 3.7 5.1 5.6c.7 .9 1.4 1.7 2.1 2.4c9.6 10.5 17.9 24.5 22.5 38c.2 .8 .5 1.5 .9 2.2c.5 1.4 .9 2.8 1.3 4.2c.2 .6 .3 1.2 .5 1.8c.1 .3 .2 .5 .3 .8c.8 3 1.7 6 3 8.9c.2 .4 .3 .9 .5 1.3c.7 1.5 1.3 3 1.9 4.6c.1 .2 .3 .5 .4 .7c2.9 6.9 6.5 13.3 10.7 19.5c.6 .8 1.1 1.6 1.6 2.4c2.3 3.5 5 6.7 7.7 9.9c.8 .9 1.5 1.9 2.3 2.9c1.3 1.5 2.6 3 3.9 4.5c.2 .2 .4 .3 .6 .5c7.7 8.4 7.7 8.4 11.5 11.5c1.3 1.1 2.5 2.2 3.7 3.4c1.9 1.8 3.8 3.4 5.9 5c1 .8 1.9 1.6 2.9 2.4c1.8 1.7 3.7 3.1 5.7 4.5c.7 .5 1.4 1 2.1 1.6c2.4 1.7 4.8 3.5 7.2 5.2c4.1 2.8 7.6 5.6 10.7 9.5c.7 .8 1.3 1.6 2 2.3c4.3 5.1 8 10.5 11.6 16.1c.5 .8 1 1.6 1.5 2.4c1.9 2.9 3.8 5.9 5.6 8.9c.1 .3 .3 .6 .5 .9c.1 .2 .3 .5 .5 .8c.1 .2 .2 .5 .4 .7c.3 .6 .5 1.2 .6 1.9c0-1 0-1.6-.2-2.5c-.1-.3-.2-.5-.2-.8c-.1-.3-.2-.6-.2-.8c-.1-.3-.2-.6-.2-.9c-4-16.1-9.7-31.6-21.1-43.9c.9-.3 .9-.3 2 .2c.1 .1 .1 .1 .6 .4c1.4 .7 2.8 1.2 4.2 1.8c.4 .1 .7 .2 1 .3c7.1 2.8 15.1 4.9 22.8 5.3c.6 .1 .6 .1 1.2 .4c1.9 .2 3.7 .2 5.6 .3c.3 0 .5 0 .8 0c9.7 .3 19.3-1.3 28.6-4c.1-.1 .1-.1 .6-.2c1.9-.6 3.8-1.2 5.6-1.9c1.2-.5 2.5-1 3.8-1.5c.2-.1 .5-.2 .7-.3c.3-.1 .5-.2 .7-.3c.2-.1 .4-.2 .7-.3c.6-.2 1.2-.3 1.8-.5c-1 1.4-2 2.7-3.1 3.9c-3.7 4.1-6.4 8.8-8.7 13.8c-.1 .2-.2 .5-.3 .8c-2.2 4.5-4.1 9-5.5 13.9c-.3 1.3-.7 2.6-1.2 3.9c-.8 2.7-1.5 5.3-2.1 8c-.3 1.7-.7 3.3-1.1 4.9c.1-.2 .2-.4 .3-.6c4.3-7.8 9.2-15.2 14.3-22.6c.1-.2 .3-.5 .5-.7c1.5-2.2 3.1-4.3 4.8-6.3c.7-.8 1.3-1.5 1.8-2.4c.2-.3 .4-.5 .6-.8c.2 0 .4 0 .6 0c.1-.2 .2-.4 .3-.5c2.1-4 6.4-6.9 10.1-9.4c3.9-2.6 7.6-5.5 11.3-8.4c.8-.5 1.5-1.1 2.3-1.7c1.7-1.2 3.4-2.6 5-4.1c.7-.6 1.5-1.3 2.2-1.9c1.5-1.1 2.8-2.3 4.1-3.5c.7-.6 1.4-1.2 2.1-1.8c1.7-1.5 3.2-3.1 4.7-4.7c.3-.2 .5-.4 .7-.7c.1-.1 .1-.1 .6-.6c.5-.4 .5-.4 1.2-.4c0-.2 0-.4 0-.7c.2 0 .4 0 .6 0c.1-.1 .1-.3 .2-.5c.4-.8 .9-1.2 1.5-1.8c.2-.3 .5-.5 .7-.7c.2-.2 .4-.5 .7-.7c1.8-1.7 3.4-3.4 4.9-5.4c.6-.8 1.3-1.5 2-2.2c1.9-2.2 3.7-4.5 5.4-6.9c.2-.2 .4-.5 .6-.7c2.4-3.2 4.7-6.5 6.8-9.9c.3-.5 .7-1 1-1.5c1.2-1.9 2.3-3.8 3.4-5.8c.2-.5 .5-1 .8-1.4c4.3-8.1 7.4-16.7 9.9-25.5c2.1-6.9 5.1-13.7 8.5-20.2c.1-.2 .2-.5 .4-.7c1.8-3.5 3.7-6.9 6-10.1c.4-.7 .9-1.3 1.3-2c2.1-3.1 4.2-6 6.5-8.8c.2-.3 .4-.6 .7-.8c1.3-1.7 2.6-3.3 4.1-4.8c.6-.7 1.2-1.4 1.8-2c1-1.3 2.2-2.5 3.3-3.6c.2-.2 .4-.4 .6-.6c.5-.5 .9-.9 1.3-1.3c.6-.6 1.3-1.3 1.9-1.9c2.3-2.3 4.5-4.4 7-6.3c.4-.3 .7-.6 1-.9c4.9-4.2 10-8 15.4-11.5c.7-.4 1.3-.9 2-1.4c2.9-1.9 5.8-3.7 8.8-5.4c.3-.2 .6-.3 .9-.5c2.1-1.2 4.2-2.4 6.2-3.5c.3-.2 .5-.3 .7-.4c8.1-4.5 16.8-8.3 25.6-11.2c1.2-.4 2.3-.9 3.4-1.4c1.6-.6 3.1-1.1 4.7-1.6c.1 0 .1 0 .9-.3c.3-.1 .6-.2 .9-.3c.1 0 .1 0 .7-.2c.6-.1 .6-.1 1.2 .2ZM372.1 245.9c.1 0 .2 0 .3 0c-.2 2-.6 3.8-1.1 5.7c-.1 .3-.2 .7-.3 1c-2.5 9.4-5.9 18.8-11.3 27c-.2 .3-.4 .6-.6 .9c-3.6 5.7-8.6 11.1-14.6 14.4c-7.6 4.3-13.1 13.5-17.9 20.6c-.1 .1-.2 .3-.4 .5c-8.6 12.6-15.9 26.6-21.6 40.7c-.3 .8-.6 1.5-.9 2.3c-1.1 2.9-2.3 5.8-3.3 8.8c-.4 1.3-.9 2.5-1.4 3.8c-.6 1.5-1 3-1.5 4.5c-.2 .7-.5 1.4-.8 2.1c-4.9 11-7.5 24.4-9.8 36.3c-1.6 8.3-4.7 15.5-10.7 21.6c-.3 .3-.6 .6-.9 .9c-1.5 1.7-3.2 3.1-5.1 4.4c-.1 .1-.1 .1-.6 .3c-1.6 1.1-3.3 1.4-5.2 1.2c-1.9-.5-3.7-1.1-5.5-1.9c-1.6-.6-3.2-1-4.9-1.4c-.6-.1-1.1-.3-1.7-.4c-.3 0-.5-.1-.8-.1c-.7-.2-.7-.2-1.4-.5c-3.1-1.2-6.7-1.1-10-1.1c-.6 .1-1.3 0-1.9 0c-4.2 0-8 .7-12 1.7c-.4 .1-.8 .2-1.2 .3c-2.2 .6-4.3 1.2-6.4 2.1c-2.6 1.1-5.1 1.8-7.9 .7c-4.5-2.3-8.4-6.4-11.2-10.5c-.2-.4-.5-.7-.7-1.1c-1.3-1.9-2.4-3.9-3.5-6c0-.1 0-.1-.3-.6c-1.3-3-1.9-6.3-2.6-9.5c-1.2-5.9-2.5-11.9-4.3-17.7c-.6-1.9-1.1-3.9-1.6-5.9c-.6-2.3-1.3-4.5-2.1-6.8c-.4-1.1-.8-2.3-1.1-3.5c-.9-3-1.9-6-3-9c-.3-.8-.6-1.7-.9-2.5c-2.4-7-5.2-13.8-8.4-20.5c-.3-.8-.6-1.6-1-2.3c-1.2-2.8-2.5-5.5-3.9-8.2c-.6-.9-1-1.9-1.5-2.9c-1.3-2.6-2.8-5.2-4.3-7.7c-.4-.7-.9-1.5-1.3-2.3c-2.6-4.3-5.4-8.5-8.4-12.6c-.1-.2-.3-.5-.5-.7c-10.1-14-10.1-14-16.4-17.8c-7.1-4.3-12.1-10.8-16.2-18c-.1-.2-.2-.4-.3-.6c-1.7-3-3.1-6.1-4.4-9.3c-.2-.7-.5-1.3-.8-2c-.8-1.6-1.3-3.3-1.9-5c-.1-.3-.2-.6-.3-1c-.7-2.4-1.4-4.9-2-7.4c-.1-.3-.2-.7-.3-1c0-.2 0-.2-.2-.9c-.1-.3-.1-.6-.2-.9c-.1-.7 0-1.2 .2-1.9c.2 .3 .4 .6 .6 1c4.3 6.5 8.8 12.9 13.9 18.8c.9 1.1 1.8 2.2 2.7 3.3c1.3 1.5 2.7 2.9 4.1 4.3c.7 .7 .7 .7 .7 1.3c.2 .2 .2 .2 1.2 .7c0 .2 0 .4 0 .6c.2 .1 .4 .2 .6 .2c.7 .4 1 .7 1.5 1.3c3.4 3.5 7.7 6 12.3 7.6c16.5 5.6 33.4 12.8 41.6 29.2c.5 1.2 1 2.3 1.5 3.4c4.4 9.9 11.7 18.7 22 22.9c4.3 1.4 7.9 .1 12.1-1.2c17.4-5.3 17.4-5.3 27.5-2.1c1 .3 2 .6 3 .8c.6 .2 1.2 .4 1.8 .6c1.6 .5 3.3 .9 4.9 1.4c.2 .1 .5 .1 .8 .2c4.7 1.4 8.4 1.1 12.7-1.2c3-1.8 5.7-4.1 8.3-6.5c.2-.2 .3-.3 .5-.4c2.4-2.2 4.2-4.7 6-7.3c.1-.2 .1-.2 .7-1c1.5-2.2 2.5-4.6 3.5-7.1c1.8-4.3 3.9-8.2 7-11.7c.2-.3 .4-.6 .7-.9c8.2-9.6 21.5-14.5 33.1-18.6c4.2-1.5 7.9-3 11.3-5.9c.3-.2 .6-.5 .9-.7c2-1.7 3.9-3.4 5.7-5.2c.1-.1 .1-.1 .6-.7c2.4-2.4 4.6-5 6.7-7.6c.2-.2 .3-.4 .4-.5c10.9-13.3 10.9-13.3 13.9-19.3ZM154.3 300.6c1.8 .2 3.3 .8 5 1.6c.2 .1 .4 .2 .6 .2c4.9 2.2 9.2 4.7 13 8.4c.2 .3 .5 .5 .8 .7c3.7 3.5 5.9 7.9 8 12.5c1.9 4.1 3.9 7.9 6.9 11.3c.1 .1 .1 .1 .5 .6c3.3 3.7 3.3 3.7 5.1 4.6c.2 .8 .3 1.6 .4 2.4c0 .2 .1 .5 .1 .7c.1 .8 .2 1.6 .3 2.4c1.2 9.9 1.2 9.9 3.1 14.2c.1 .3 .3 .6 .4 .9c2.9 6.7 5.7 12.3 10.9 17.5c0-.3 0-.6 0-.9c0-1.1 0-2.2-.1-3.3c0-.4 0-.9 0-1.3c0-3.2 .2-6.2 .7-9.4c0-.3 .1-.6 .1-1c.6-3.7 1.3-7.4 2.4-11.1c.1 0 .1 0 .7 0c1.9-.1 3.6-.3 5.5-.8c.2-.1 .4-.1 .6-.2c2-.5 4-1.1 6-1.7c7.5-2.2 14-4 21.7-1.9c.5 .1 .9 .2 1.4 .3c2.4 .6 4.8 1.3 7.1 2.1c3.6 1.3 7.2 2.1 11.1 2.2c.7 1.6 1.2 3.1 1.5 4.7c.1 .3 .1 .5 .2 .8c.4 1.8 .7 3.6 1 5.5c0 .2 .1 .5 .1 .7c.5 3.6 .7 7.1 .8 10.7c0 .4 0 .8 0 1.2c0 1 .1 2 .1 3c3.6-4 6.3-8.3 8.7-13.3c.1-.2 .2-.5 .3-.7c3.4-7.2 5.4-15.2 5.7-23.1c.3-1.3 1.6-2 2.6-2.7c5.4-5 8.6-11.3 11.7-17.9c4.8-10 13.6-16.1 23.9-19.8c.7-.1 1.2 0 1.9 .2c-.2 .3-.4 .5-.6 .8c-1.4 2.1-2.9 4.2-4.3 6.4c-.5 .8-1 1.6-1.5 2.4c-3.9 5.9-7.6 12-10.7 18.4c-.4 .8-.8 1.6-1.3 2.4c-2 3.8-3.8 7.7-5.6 11.6c-.5 1.1-1 2.1-1.5 3.1c-.6 1.4-1.2 2.8-1.8 4.3c-.5 1.3-1.1 2.7-1.7 4c-1.6 3.5-2.9 7.1-4.1 10.7c-.6 1.6-1.1 3.2-1.7 4.8c-1.7 4.2-2.9 8.6-4.2 12.9c-.4 1.4-.9 2.8-1.3 4.1c-1.2 3.8-2.2 7.7-3 11.6c-.4 1.4-.7 2.8-1 4.2c-.2 1-.5 2-.7 3c-.1 .5-.2 .9-.3 1.4c-.1 .2-.1 .4-.1 .6c-.4 1.5-.4 1.5-.7 2.2c-.1 .6-.2 1.2-.2 1.8c-.8 5.3-2.9 10.6-6.3 14.8c-.3 .4-.3 .4-.6 1c-.2 0-.5 0-.7 0c0-.3 0-.6 0-.9c-.3-7.4-1.9-14.9-5.8-21.3c-.3-.7-.3-.7-.3-1.3c-.3 0-.5 0-.7 0c0 .4 0 .8 0 1.2c-.8 7.2-3.5 14.3-7.1 20.5c-.2 .3-.4 .7-.6 1c-.4 .7-.8 1.4-1.2 2.1c-1.4-.2-2.7-.5-4-.8c-8.3-2-17.8-1.8-25.9 .6c-.8 .2-1.2 .1-2-.1c-.4-.5-.4-.5-.7-1.1c-.1-.1-.1-.1-.4-.6c-.1-.3-.2-.5-.4-.8c-.1-.2-.2-.5-.4-.7c-1.4-2.8-2.6-5.7-3.7-8.6c0-.2-.1-.4-.2-.6c-.9-2.5-1.6-5-2.2-7.5c0-.3-.1-.5-.2-.8c0-.3-.1-.6-.2-.8c0-.3-.1-.5-.1-.7c-.2-.8-.2-1.5-.2-2.3c-.2 0-.4 0-.6 0c-.1 .2-.1 .4-.2 .7c-.4 1-.9 1.9-1.4 2.9c-3 6.3-4.2 12.7-4.9 19.6c-3.4-3.3-5.2-7.4-6.3-12c-.1-.3-.2-.7-.3-1.1c-.6-2.6-1.2-5.2-1.7-7.8c-1.3-6.2-2.9-12.3-4.8-18.3c-.5-1.6-.9-3.2-1.4-4.8c-.7-2.6-1.5-5.3-2.4-7.9c-.1-.4-.2-.7-.3-1.1c-.6-1.8-1.2-3.5-1.9-5.1c-.3-.8-.5-1.5-.7-2.2c-.3-1.1-.7-2.1-1.2-3.2c-.6-1.6-1.2-3.2-1.8-4.8c-1.4-3.6-2.9-7.1-4.5-10.6c-.2-.5-.5-1.1-.8-1.7c-.1-.4-.3-.8-.5-1.2c-.5-1.2-1-2.3-1.5-3.4c-1.3-3-2.7-5.9-4.3-8.7c-.6-1.2-1.2-2.4-1.8-3.6c-3.5-6.8-7.3-13.3-11.4-19.7c-.2-.3-.3-.5-.5-.8c-1.7-2.6-3.3-5.1-5-7.6c-.4-.6-.4-.6-.4-.9ZM148.8 224.8c1.3 .5 2.6 1.2 3.8 1.9c.3 .2 .5 .3 .8 .4c3.2 1.9 6.4 3.8 9.7 5.8c1.1 .7 2.3 1.4 3.5 2.1c2.4 1.5 4.8 3.1 7.2 4.7c.2 .1 .5 .3 .7 .5c3.2 2.1 6.4 4.3 9.5 6.6c.2 .1 .2 .1 .9 .6c2.2 1.6 4.4 3.3 6.5 5c.3 .1 .5 .3 .7 .5c6.1 4.7 6.1 4.7 8 6.3c.1 0 .1 0 .5 .3c2 1.4 2.6 3.4 3.4 5.6c.1 .3 .3 .7 .4 1c.5 1.1 .9 2.2 1.3 3.3c1 2.6 2 5.2 3.1 7.7c.7 1.7 1.3 3.3 1.8 5c-1-.5-1.6-1-2.3-1.8c-.1-.2-.1-.2-.7-.8c-.2-.2-.4-.5-.7-.8c-9.6-10.7-9.6-10.7-15.6-11.1c-1.2 0-2.3 0-3.5 0c-2.3 0-4.6-.5-6.9-1c-.2 0-.2 0-1.2-.2c-7.9-1.7-13.3-3.6-17.9-10.5c-4.5-7.5-7.7-15.9-10.8-24c0-.2-.1-.4-.2-.7c-.8-2.1-1.6-4.1-2-6.4ZM330.6 224.8c-.7 2.6-1.6 5.2-2.6 7.7c0 .1 0 .1-.2 .6c-1.8 4.8-3.8 9.4-5.8 14c-.1 .2-.1 .2-.4 .9c-1.9 4.2-4 8.2-7.1 11.8c-.1 .2-.3 .5-.5 .8c-1.6 1.8-3.4 2.6-5.7 3.4c-.3 0-.6 .1-.8 .2c-6.6 2.1-13.8 3.7-20.7 4c-4 .3-4 .3-5.4 1.3c-.7 .7-1.2 1.5-1.8 2.4c-.2 0-.4 0-.6 0c-.1 0-.1 0-.3 .5c-.4 .8-.8 1.2-1.4 1.8c-.3 .2-.5 .4-.7 .6c-.2 .2-.5 .4-.7 .6c-.5 .5-1 .9-1.4 1.4c-.3 .2-.5 .4-.7 .6c-.9 .9-1.8 1.7-2.7 2.6c-.2 .1-.2 .1-.8 .8c-.6 .6-.6 .6-.9 1.3c-.2 0-.4 0-.6 0c.6-1.9 1.2-3.8 2-5.6c.2-.5 .4-1.1 .6-1.6c.2-.3 .3-.6 .4-.9c.5-1.3 1-2.6 1.5-3.9c.4-1 .8-2 1.2-3c.5-1 .9-2 1.3-3.1c1-2.6 2.2-4.1 4.4-5.8c.2-.1 .5-.3 .7-.5c.7-.5 1.4-1.1 2.1-1.6c.6-.5 1.2-1 1.8-1.4c.2-.2 .4-.3 .5-.4c1-.8 2-1.6 3-2.3c4.8-3.8 9.7-7.3 14.8-10.8c.2-.1 .5-.3 .7-.5c4.1-2.7 8.1-5.3 12.3-7.8c.2-.2 .5-.3 .7-.5c3.2-1.9 6.4-3.8 9.7-5.6c.3-.2 .7-.4 1-.6c.2-.1 .2-.1 1-.5c.2-.2 .5-.4 .8-.5c.7-.4 .7-.4 1.3-.4ZM210.7 300.4c2.7 .5 4.7 2.2 6.7 3.9c.3 .2 .5 .4 .7 .6c3.1 2.9 5.3 6.6 7.3 10.4c.1 .2 .3 .5 .4 .7c.1 .3 .2 .5 .4 .8c0 .1 0 .1 .3 .6c.1 .2 .1 .4 .2 .5c0 .1 0 .1-.3 .7c-.1-.2-.3-.3-.4-.4c-6.4-5.4-12.1-8.5-20.3-10.2c.1-1.4 .6-2.5 1.3-3.8c.2-.4 .3-.7 .5-1.1c.9-1.3 1.6-2.4 3.2-2.7ZM269.4 300.6c1.5 1.1 2.3 2.2 3.2 3.9c.1 .2 .2 .4 .3 .6c.5 1 .8 1.6 .8 2.6c-.2 .1-.4 .1-.6 .2c-7.4 2.1-13.2 4.6-19 9.7c-.8 .6-.8 .6-1.4 1c.2-1.1 .4-2 1-3c.1-.2 .2-.5 .4-.7c.1-.3 .3-.6 .4-.8c.2-.3 .3-.6 .5-.9c1.2-2.2 2.6-4.2 4.2-6.1c.2-.3 .4-.5 .7-.8c1.2-1.4 1.2-1.4 1.7-2c.3 0 .5 0 .7 0c0-.2 0-.4 0-.6c.7-.5 1.4-.9 2.1-1.4c.2-.1 .4-.3 .6-.4c1.6-1 2.5-1.5 4.4-1.3Z" />
+            </defs>
+            <g class="wm-letters" fill="currentColor">
+              <!-- D -->
+              <rect x="2" y="14" width="32" height="8"/>
+            <rect x="2" y="22" width="8" height="8"/>
+            <rect x="34" y="22" width="8" height="8"/>
+            <rect x="2" y="30" width="8" height="8"/>
+            <rect x="34" y="30" width="8" height="8"/>
+            <rect x="2" y="38" width="8" height="8"/>
+            <rect x="34" y="38" width="8" height="8"/>
+            <rect x="2" y="46" width="8" height="8"/>
+            <rect x="34" y="46" width="8" height="8"/>
+            <rect x="2" y="54" width="8" height="8"/>
+            <rect x="34" y="54" width="8" height="8"/>
+            <rect x="2" y="62" width="32" height="8"/>
+              <!-- r -->
+              <rect x="54" y="30" width="8" height="8"/>
+            <rect x="70" y="30" width="16" height="8"/>
+            <rect x="54" y="38" width="16" height="8"/>
+            <rect x="54" y="46" width="8" height="8"/>
+            <rect x="54" y="54" width="8" height="8"/>
+            <rect x="54" y="62" width="8" height="8"/>
+              <!-- a -->
+              <rect x="104" y="30" width="24" height="8"/>
+            <rect x="128" y="38" width="8" height="8"/>
+            <rect x="104" y="46" width="32" height="8"/>
+            <rect x="96" y="54" width="8" height="8"/>
+            <rect x="128" y="54" width="8" height="8"/>
+            <rect x="104" y="62" width="32" height="8"/>
+              <!-- k -->
+              <rect x="148" y="14" width="8" height="8"/>
+            <rect x="148" y="22" width="8" height="8"/>
+            <rect x="148" y="30" width="8" height="8"/>
+            <rect x="180" y="30" width="8" height="8"/>
+            <rect x="148" y="38" width="8" height="8"/>
+            <rect x="172" y="38" width="8" height="8"/>
+            <rect x="148" y="46" width="24" height="8"/>
+            <rect x="148" y="54" width="8" height="8"/>
+            <rect x="172" y="54" width="8" height="8"/>
+            <rect x="148" y="62" width="8" height="8"/>
+            <rect x="180" y="62" width="8" height="8"/>
+              <!-- n -->
+              <rect x="264" y="30" width="32" height="8"/>
+            <rect x="264" y="38" width="8" height="8"/>
+            <rect x="296" y="38" width="8" height="8"/>
+            <rect x="264" y="46" width="8" height="8"/>
+            <rect x="296" y="46" width="8" height="8"/>
+            <rect x="264" y="54" width="8" height="8"/>
+            <rect x="296" y="54" width="8" height="8"/>
+            <rect x="264" y="62" width="8" height="8"/>
+            <rect x="296" y="62" width="8" height="8"/>
+            </g>
+            <!-- o customized with the Drakon emblem -->
+            <g class="wm-emblem" transform="translate(194, 10) scale(0.132)">
+              <use href="#drakon-mark" fill="#ffffff" />
+            </g>
+          </svg>
+          </h1>
+          <p class="lead">
+            <strong>Local-first coding agent in Rust.</strong> One binary for TUI, headless CLI, ACP, and MCP. Everything stays in <code>~/.drakon</code>.
+          </p>
+        </header>
+
+        <div class="install-box" aria-label="Installation command">
+          <div class="install-tabs" role="tablist" aria-label="Operating system">
+            <button type="button" class="os-tab active" role="tab" data-os="linux" data-key="1" aria-selected="true">linux</button>
+            <button type="button" class="os-tab" role="tab" data-os="windows" data-key="2" aria-selected="false">win</button>
+            <button type="button" class="os-tab" role="tab" data-os="mac" data-key="3" aria-selected="false">mac</button>
+          </div>
+          <button type="button" class="install-panel" id="install-panel" role="tabpanel" aria-label="Copy installation command">
+            <span class="os-cmd">
+              <span class="os-prompt" id="install-prompt">$</span>
+              <span id="install-cmd">curl -fsSL https://raw.githubusercontent.com/kunalkcube/drakon/main/install.sh | sh</span>
+            </span>
+            <span class="os-copy" id="install-copy">copy</span>
+          </button>
+          <p class="install-note" id="install-note">x86_64 and arm64, glibc 2.35+. Installs to ~/.local/bin after checking its checksum.</p>
+        </div>
+      </div>
+
+      <div class="quiet-meta">
+        <span>v0.1.5</span>
+        <span class="dot">·</span>
+        <a href="https://github.com/kunalkcube/drakon" target="_blank" rel="noreferrer">github ↗</a>
+      </div>
+    </section>
+
+    <!-- RIGHT: INTERACTIVE ASCII DRAKON EMBLEM (ZERO IMAGES) -->
+    <section class="right" id="ascii-stage" aria-label="Drakon emblem in interactive ASCII">
+      <canvas id="ascii-drakon"></canvas>
+    </section>
+  </main>
+
+  <canvas id="flakes-front" aria-hidden="true"></canvas>
+  <div class="grain" aria-hidden="true"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* =====================================================================
+         1. INSTALL BOX: OS TABS (linux / win / mac) + CLICK / KEYBOARD COPY
+         ===================================================================== */
+      // One installer (install.sh at the repository root) for every platform; Windows runs it inside WSL2.
+      const INSTALL = "curl -fsSL https://raw.githubusercontent.com/kunalkcube/drakon/main/install.sh | sh";
+      const OS_COMMANDS = {
+        linux:   { prompt: "$", cmd: INSTALL, note: "x86_64 and arm64, glibc 2.35+. Installs to ~/.local/bin after checking its checksum." },
+        windows: { prompt: "$", cmd: INSTALL, note: "Run it inside WSL2. No WSL yet? In PowerShell: wsl --install, then restart." },
+        mac:     { prompt: "$", cmd: INSTALL, note: "Apple silicon and Intel. Installs to ~/.local/bin after checking its checksum." },
+      };
+
+      const osTabs = Array.from(document.querySelectorAll(".os-tab"));
+      const installPanel = document.getElementById("install-panel");
+      const installPrompt = document.getElementById("install-prompt");
+      const installCmd = document.getElementById("install-cmd");
+      const installCopy = document.getElementById("install-copy");
+      const installNote = document.getElementById("install-note");
+      const wordmarkTrigger = document.getElementById("wordmark-trigger");
+
+      let activeOS = "linux";
+      let copyTimer = null;
+
+      function detectOS() {
+        const ua = (navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || "").toLowerCase();
+        if (ua.includes("win")) return "windows";
+        if (ua.includes("mac") || ua.includes("darwin")) return "mac";
+        return "linux";
+      }
+
+      function selectOS(os) {
+        const entry = OS_COMMANDS[os] || OS_COMMANDS.linux;
+        activeOS = os;
+        osTabs.forEach((tab) => {
+          const isSelected = tab.dataset.os === os;
+          tab.classList.toggle("active", isSelected);
+          tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+        });
+        installPrompt.textContent = entry.prompt;
+        installCmd.textContent = entry.cmd;
+        installNote.textContent = entry.note;
+        clearTimeout(copyTimer);
+        installPanel.classList.remove("copied");
+        installCopy.textContent = "copy";
+      }
+
+      async function copyCurrent() {
+        const text = OS_COMMANDS[activeOS].cmd;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        installPanel.classList.add("copied");
+        installCopy.textContent = "copied";
+        const rect = installPanel.getBoundingClientRect();
+        spawnBurst(rect.right - 36, rect.top + rect.height * 0.5, 18);
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => {
+          installPanel.classList.remove("copied");
+          installCopy.textContent = "copy";
+        }, 1500);
+      }
+
+      selectOS(detectOS());
+
+      osTabs.forEach((tab) => tab.addEventListener("click", () => selectOS(tab.dataset.os)));
+      installPanel.addEventListener("click", copyCurrent);
+
+      window.addEventListener("keydown", (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const match = osTabs.find((t) => t.dataset.key === e.key);
+        if (match) {
+          e.preventDefault();
+          selectOS(match.dataset.os);
+        } else if (e.key === "c") {
+          e.preventDefault();
+          copyCurrent();
+        }
+      });
+
+      wordmarkTrigger.addEventListener("pointerenter", () => {
+        const r = wordmarkTrigger.getBoundingClientRect();
+        spawnBurst(r.left + r.width * 0.72, r.top + r.height * 0.25, 10);
+      });
+
+      /* =====================================================================
+         2. RIGHT SIDE: LIVE INTERACTIVE ASCII DRAKON LOGO
+            Samples the exact inline Drakon SVG path onto an offscreen canvas
+            and renders a living monochrome ASCII emblem with rising thermal
+            waves, smoldering edges, cursor wake, and click shockwaves.
+         ===================================================================== */
+      const asciiStage = document.getElementById("ascii-stage");
+      const asciiCanvas = document.getElementById("ascii-drakon");
+      const asciiCtx = asciiCanvas.getContext("2d");
+
+      const backCanvas = document.getElementById("flakes-back");
+      const frontCanvas = document.getElementById("flakes-front");
+      const backCtx = backCanvas.getContext("2d");
+      const frontCtx = frontCanvas.getContext("2d");
+
+      const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const logoPathData = document.getElementById("drakon-mark").getAttribute("d");
+      const logoPath2D = new Path2D(logoPathData);
+
+      let vw = window.innerWidth;
+      let vh = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      const mouse = { x: vw * 0.75, y: vh * 0.5, vx: 0, vy: 0, active: false };
+      let thermalBoost = 0;
+
+      // Expanding click shockwaves on the ASCII Drakon
+      const pulses = [];
+
+      // Sampled ASCII logo cell cache
+      let asciiW = 0;
+      let asciiH = 0;
+      let cellW = 9;
+      let cellH = 14;
+      let asciiCells = [];
+      let emitterCells = []; // Glowing edge / horn cells that shed fire-flakes
+
+      const CORE_RAMP = " .·:-=+*#%@";
+      const HOT_GLYPHS = "#%@*+=:";
+
+      function buildAsciiLogo() {
+        const rect = asciiStage.getBoundingClientRect();
+        asciiW = Math.max(1, rect.width);
+        asciiH = Math.max(1, rect.height);
+
+        asciiCanvas.width = Math.floor(asciiW * dpr);
+        asciiCanvas.height = Math.floor(asciiH * dpr);
+        asciiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Adaptive crisp cell size so logo detail stays razor-sharp on any screen
+        const minDim = Math.min(asciiW, asciiH);
+        cellW = minDim < 440 ? 7.5 : minDim < 620 ? 8.5 : 9.5;
+        cellH = Math.round(cellW * 1.46);
+
+        const cols = Math.max(24, Math.floor(asciiW / cellW));
+        const rows = Math.max(20, Math.floor(asciiH / cellH));
+
+        // 2x supersampled offscreen rasterization of the exact 480x471 Drakon SVG path
+        const ss = 2;
+        const off = document.createElement("canvas");
+        off.width = cols * ss;
+        off.height = rows * ss;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        octx.clearRect(0, 0, off.width, off.height);
+
+        // Aspect-corrected fitting of 480x471 emblem into cell grid (compensating for cell aspect ratio)
+        const aspectRatio = cellH / cellW;
+        const targetPx = Math.min(asciiW * 0.78, asciiH * 0.78);
+        const drawCols = targetPx / cellW;
+        const drawRows = (targetPx * (471 / 480)) / cellH;
+
+        const scaleX = (drawCols * ss) / 480;
+        const scaleY = (drawRows * ss) / 471;
+        const offX = (off.width - 480 * scaleX) * 0.5;
+        const offY = (off.height - 471 * scaleY) * 0.5;
+
+        octx.save();
+        octx.translate(offX, offY);
+        octx.scale(scaleX, scaleY);
+        octx.fillStyle = "#ffffff";
+        octx.fill(logoPath2D, "evenodd");
+        octx.restore();
+
+        const img = octx.getImageData(0, 0, off.width, off.height).data;
+        const density = new Float32Array(cols * rows);
+
+        let minR = rows, maxR = 0, minC = cols, maxC = 0;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            let sum = 0;
+            for (let sy = 0; sy < ss; sy++) {
+              for (let sx = 0; sx < ss; sx++) {
+                const idx = ((r * ss + sy) * off.width + (c * ss + sx)) * 4 + 3;
+                sum += img[idx] / 255;
+              }
+            }
+            const val = sum / (ss * ss);
+            density[r * cols + c] = val;
+            if (val > 0.12) {
+              if (r < minR) minR = r;
+              if (r > maxR) maxR = r;
+              if (c < minC) minC = c;
+              if (c > maxC) maxC = c;
+            }
+          }
+        }
+
+        const spanR = Math.max(1, maxR - minR);
+        const spanC = Math.max(1, maxC - minC);
+        const padX = (asciiW - cols * cellW) * 0.5 + cellW * 0.5;
+        const padY = (asciiH - rows * cellH) * 0.5 + cellH * 0.5;
+
+        asciiCells = [];
+        emitterCells = [];
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const d = density[r * cols + c];
+            // Compute local neighbor gradient to detect crisp horn silhouettes + hollow eye rims
+            const up    = r > 0        ? density[(r - 1) * cols + c] : 0;
+            const down  = r < rows - 1 ? density[(r + 1) * cols + c] : 0;
+            const left  = c > 0        ? density[r * cols + (c - 1)] : 0;
+            const right = c < cols - 1 ? density[r * cols + (c + 1)] : 0;
+            const minN = Math.min(up, down, left, right);
+            const maxN = Math.max(up, down, left, right);
+
+            // Include main body cells plus a subtle 1-cell exterior halo for ash dissolve
+            const isHalo = d <= 0.08 && maxN > 0.42;
+            if (d <= 0.08 && !isHalo) continue;
+
+            const edge = isHalo ? 0.55 : Math.max(0, d - minN);
+            const x = padX + c * cellW;
+            const y = padY + r * cellH;
+            const nx = (c - minC) / spanC;
+            const ny = (r - minR) / spanR;
+            const seed = Math.sin(c * 12.9898 + r * 78.233) * 43758.5453;
+            const hash = seed - Math.floor(seed);
+
+            const cell = { x, y, d, edge, isHalo, nx, ny, hash };
+            asciiCells.push(cell);
+
+            // Upper edges, horns, and eye cutouts become live fire-flake emitters
+            if (!isHalo && edge > 0.28 && (ny < 0.72 || hash > 0.65)) {
+              emitterCells.push(cell);
+            }
+          }
+        }
+      }
+
+      function drawAsciiDrakon(now) {
+        asciiCtx.clearRect(0, 0, asciiW, asciiH);
+        const t = now * 0.001;
+
+        const rect = asciiStage.getBoundingClientRect();
+        const mx = mouse.x - rect.left;
+        const my = mouse.y - rect.top;
+        const pointerInside = mouse.active && mx >= -60 && mx <= asciiW + 60 && my >= -60 && my <= asciiH + 60;
+
+        // Prune expired shockwaves
+        for (let i = pulses.length - 1; i >= 0; i--) {
+          if (t - pulses[i].t0 > 1.8) pulses.splice(i, 1);
+        }
+
+        const fontSize = Math.max(9, Math.round(cellH * 0.84));
+        asciiCtx.font = `400 ${fontSize}px "Geist Pixel", ui-monospace, monospace`;
+        asciiCtx.textAlign = "center";
+        asciiCtx.textBaseline = "middle";
+
+        for (let i = 0; i < asciiCells.length; i++) {
+          const cell = asciiCells[i];
+
+          // Smooth upward-rising thermal wave (snout -> eyes -> twin horns)
+          // Mapped to [0, 1] so the full silhouette always stays crisp and legible
+          const wave = 0.5 + 0.5 * Math.sin(cell.ny * 6.2 + t * 2.25 + Math.sin(cell.nx * 4.5 - t * 0.85) * 0.9);
+          const shimmer = 0.5 + 0.5 * Math.sin(cell.hash * 29 + t * (2.4 + cell.edge * 3.6));
+          const hornCrest = (1 - cell.ny) * 0.14;
+
+          let energy = 0.34 + cell.d * 0.32 + cell.edge * 0.22 + wave * 0.18 + shimmer * 0.06 + hornCrest;
+          let dx = 0;
+          let dy = 0;
+          let hotScramble = 0;
+
+          // Delicate outer ash halo wisps rising slightly off the silhouette
+          if (cell.isHalo) {
+            const wisp = Math.sin(t * 2.6 + cell.hash * 21 - cell.ny * 5.5);
+            if (wisp < 0.28) continue;
+            energy = (wisp - 0.28) * 0.55;
+            dy = -((wisp - 0.28) * 5.0);
+          }
+
+          // Pointer proximity: thermal air-draft wake + incandescent white flare
+          if (pointerInside) {
+            const px = cell.x - mx;
+            const py = cell.y - my;
+            const dist2 = px * px + py * py;
+            const rad = 125;
+            if (dist2 < rad * rad && dist2 > 0.01) {
+              const dist = Math.sqrt(dist2);
+              const k = 1 - dist / rad;
+              const k2 = k * k;
+              energy += k2 * 0.55;
+              hotScramble = Math.max(hotScramble, k2);
+              dx += (px / dist) * k2 * 5.5 + mouse.vx * k2 * 0.32;
+              dy += (py / dist) * k2 * 4.0 - k2 * 3.5;
+            }
+          }
+
+          // Expanding monochrome shockwave ring on click
+          for (let p = 0; p < pulses.length; p++) {
+            const pulse = pulses[p];
+            const age = t - pulse.t0;
+            const ringR = age * 360;
+            const dist = Math.hypot(cell.x - pulse.x, cell.y - pulse.y);
+            const band = Math.abs(dist - ringR);
+            if (band < 40) {
+              const fade = Math.max(0, 1 - age / 1.8);
+              const hit = (1 - band / 40) * fade;
+              energy += hit * 0.72;
+              hotScramble = Math.max(hotScramble, hit);
+              if (dist > 0.5) {
+                dx += ((cell.x - pulse.x) / dist) * hit * 4.8;
+                dy += ((cell.y - pulse.y) / dist) * hit * 4.8;
+              }
+            }
+          }
+
+          energy = Math.max(0, Math.min(1, energy + thermalBoost * 0.14));
+
+          let ch;
+          if (cell.isHalo) {
+            ch = energy > 0.26 ? ":" : (energy > 0.14 ? "·" : ".");
+          } else if (hotScramble > 0.32) {
+            const gi = Math.floor((t * 16 + cell.hash * 29) % HOT_GLYPHS.length);
+            ch = HOT_GLYPHS[gi];
+          } else if (cell.d < 0.45) {
+            // Crisp fine silhouette edges and eye cutouts
+            ch = energy > 0.72 ? "+" : (energy > 0.52 ? ":" : "·");
+          } else {
+            const rampIdx = Math.max(3, Math.min(CORE_RAMP.length - 1, Math.floor(energy * CORE_RAMP.length)));
+            ch = CORE_RAMP[rampIdx];
+          }
+
+          // High-contrast monochrome ash -> silver -> pure white palette
+          const lum = cell.isHalo
+            ? Math.min(220, Math.floor(100 + energy * 160))
+            : Math.min(255, Math.floor(115 + Math.pow(energy, 0.85) * 140));
+          const alpha = cell.isHalo
+            ? Math.min(0.42, energy * 0.85)
+            : Math.min(1, 0.58 + energy * 0.42);
+
+          asciiCtx.fillStyle = `rgba(${lum},${lum},${Math.max(0, lum - 2)},${alpha.toFixed(3)})`;
+          asciiCtx.fillText(ch, cell.x + dx, cell.y + dy);
+        }
+      }
+
+      /* =====================================================================
+         3. PHYSICS-BASED WHITE & GREY FIRE-FLAKE ENGINE
+            Dual-depth 3D-tumbling irregular ash shards + glowing embers +
+            white micro-sparks rising from the bottom seam & the ASCII dragon.
+         ===================================================================== */
+      function createShardShape(kind) {
+        if (kind === "spark") {
+          return [[-0.45, -2.6], [0.55, -0.3], [0.18, 2.3], [-0.52, 0.25]];
+        }
+        const sides = kind === "ash" ? 6 : 5;
+        const pts = [];
+        for (let i = 0; i < sides; i++) {
+          const a = (i / sides) * Math.PI * 2 + (Math.random() - 0.5) * 0.44;
+          const rx = (0.6 + Math.random() * 0.72) * (i % 2 === 0 ? 1.4 : 0.74);
+          const ry = 0.46 + Math.random() * 0.56;
+          pts.push([Math.cos(a) * rx, Math.sin(a) * ry]);
+        }
+        return pts;
+      }
+
+      const flakes = [];
+      let baseCount = Math.min(145, Math.max(80, Math.floor(vw / 10)));
+
+      function makeFlake(initialSpread = false, origin = null) {
+        const r = Math.random();
+        const kind = r < 0.18 ? "ash" : r < 0.68 ? "ember" : "spark";
+        const layer = kind === "spark" ? 2 : (Math.random() < 0.34 ? 0 : Math.random() < 0.8 ? 1 : 2);
+
+        let x, y;
+        if (origin) {
+          x = origin.x + (Math.random() - 0.5) * 34;
+          y = origin.y + (Math.random() - 0.5) * 16;
+        } else if (!initialSpread && emitterCells.length > 0 && Math.random() < 0.44) {
+          // Shed directly off the glowing edges/horns of the ASCII Drakon logo!
+          const stageRect = asciiStage.getBoundingClientRect();
+          const em = emitterCells[Math.floor(Math.random() * emitterCells.length)];
+          x = stageRect.left + em.x + (Math.random() - 0.5) * 10;
+          y = stageRect.top + em.y + (Math.random() - 0.5) * 8;
+        } else {
+          x = Math.random() * vw;
+          y = initialSpread ? Math.random() * vh : vh + 8 + Math.random() * 52;
+        }
+
+        const size = kind === "ash"
+          ? 3.6 + Math.random() * 4.2
+          : kind === "spark"
+            ? 0.95 + Math.random() * 1.15
+            : 1.7 + Math.random() * 2.5;
+
+        const riseSpeed = kind === "spark"
+          ? 1.25 + Math.random() * 1.45
+          : kind === "ash"
+            ? 0.36 + Math.random() * 0.54
+            : 0.5 + Math.random() * 0.72;
+
+        const maxLife = origin
+          ? 125 + Math.random() * 120
+          : 310 + Math.random() * 340;
+
+        return {
+          x, y,
+          px: x, py: y,
+          vx: (Math.random() - 0.4) * (origin ? 2.4 : 0.5),
+          vy: -(riseSpeed + (origin ? Math.random() * 1.3 : 0)),
+          size,
+          layer,
+          kind,
+          shape: createShardShape(kind),
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 0.055,
+          tumble: Math.random() * Math.PI * 2,
+          tumbleSpeed: 0.028 + Math.random() * 0.07,
+          phase: Math.random() * Math.PI * 2,
+          swayAmp: 0.18 + Math.random() * 0.42,
+          age: initialSpread ? Math.random() * maxLife * 0.72 : 0,
+          maxLife,
+          burst: Boolean(origin)
+        };
+      }
+
+      function spawnBurst(x, y, count = 18) {
+        if (prefersReduced) return;
+        thermalBoost = Math.min(1.5, thermalBoost + 0.65);
+        for (let i = 0; i < count; i++) {
+          if (flakes.length < 260) {
+            flakes.push(makeFlake(false, { x, y }));
+          }
+        }
+      }
+
+      function resizeAll() {
+        vw = window.innerWidth;
+        vh = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        baseCount = Math.min(145, Math.max(80, Math.floor(vw / 10)));
+
+        for (const c of [backCanvas, frontCanvas]) {
+          c.width = Math.floor(vw * dpr);
+          c.height = Math.floor(vh * dpr);
+        }
+        backCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        frontCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        buildAsciiLogo();
+      }
+
+      let lastTrailSpawn = 0;
+      window.addEventListener("pointermove", (e) => {
+        const dx = e.clientX - mouse.x;
+        const dy = e.clientY - mouse.y;
+        mouse.vx = Math.max(-18, Math.min(18, dx * 0.35));
+        mouse.vy = Math.max(-18, Math.min(18, dy * 0.35));
+        mouse.x = e.clientX;
+        mouse.y = e.clientY;
+        mouse.active = true;
+
+        // Gently shed extra flakes when sweeping across the ASCII Drakon
+        const now = performance.now();
+        if (!prefersReduced && now - lastTrailSpawn > 65) {
+          const r = asciiStage.getBoundingClientRect();
+          if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+            lastTrailSpawn = now;
+            if (flakes.length < 230) {
+              flakes.push(makeFlake(false, { x: e.clientX, y: e.clientY }));
+            }
+          }
+        }
+      }, { passive: true });
+
+      asciiStage.addEventListener("pointerdown", (e) => {
+        const r = asciiStage.getBoundingClientRect();
+        pulses.push({ x: e.clientX - r.left, y: e.clientY - r.top, t0: performance.now() * 0.001 });
+        spawnBurst(e.clientX, e.clientY, 26);
+      });
+
+      function tick(now) {
+        backCtx.clearRect(0, 0, vw, vh);
+        frontCtx.clearRect(0, 0, vw, vh);
+
+        const t = now * 0.001;
+        thermalBoost *= 0.96;
+        mouse.vx *= 0.88;
+        mouse.vy *= 0.88;
+
+        for (let i = flakes.length - 1; i >= 0; i--) {
+          const f = flakes[i];
+          f.px = f.x;
+          f.py = f.y;
+          f.age += 1;
+
+          const curl =
+            Math.sin(t * 1.4 + f.phase + f.y * 0.009) * f.swayAmp +
+            Math.cos(t * 0.75 + f.x * 0.006 - f.phase) * (f.swayAmp * 0.55);
+
+          f.vx += (curl * 0.034 + 0.003 - f.vx * 0.028);
+          f.vy -= (0.0019 + thermalBoost * 0.005);
+
+          if (mouse.active) {
+            const dx = f.x - mouse.x;
+            const dy = f.y - mouse.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < 19600 && d2 > 1) {
+              const d = Math.sqrt(d2);
+              const pull = (1 - d / 140) * 0.24;
+              f.vx += (dx / d) * pull * 0.5 + mouse.vx * pull * 0.15;
+              f.vy += (dy / d) * pull * 0.35 + mouse.vy * pull * 0.15 - pull * 0.2;
+            }
+          }
+
+          f.x += f.vx;
+          f.y += f.vy;
+          f.rot += f.rotSpeed + f.vx * 0.014;
+          f.tumble += f.tumbleSpeed;
+
+          const lifeRatio = f.age / f.maxLife;
+          const offscreen = f.y < -36 || f.x < -60 || f.x > vw + 60 || lifeRatio >= 1;
+
+          if (offscreen) {
+            if (f.burst || flakes.length > baseCount) {
+              flakes.splice(i, 1);
+            } else {
+              flakes[i] = makeFlake(false);
+            }
+            continue;
+          }
+
+          const fadeIn = Math.min(1, f.age / 20);
+          const fadeOut = 1 - Math.pow(lifeRatio, 1.75);
+          const tumbleCos = Math.cos(f.tumble);
+          const glint = 0.52 + Math.abs(tumbleCos) * 0.48;
+          const flicker = f.kind === "spark" ? (0.7 + Math.sin(t * 21 + f.phase) * 0.3) : 1;
+
+          // Pure white -> silver-grey -> dark charcoal ash cooling curve
+          const cooling = Math.max(0, 1 - lifeRatio * 0.7);
+          const baseShade = f.kind === "ash" ? 132 : (f.layer === 0 ? 124 : f.layer === 1 ? 212 : 255);
+          const shade = Math.min(255, Math.floor(58 + (baseShade - 58) * cooling * glint));
+
+          const maxAlpha = f.layer === 0 ? 0.44 : f.layer === 1 ? 0.74 : 0.94;
+          const alpha = Math.max(0, Math.min(1, fadeIn * fadeOut * maxAlpha * flicker));
+          if (alpha < 0.015) continue;
+
+          const ctx = f.layer === 2 ? frontCtx : backCtx;
+
+          if (f.kind === "spark") {
+            ctx.beginPath();
+            ctx.moveTo(f.px - f.vx * 2.5, f.py - f.vy * 2.5);
+            ctx.lineTo(f.x, f.y);
+            ctx.strokeStyle = `rgba(${shade},${shade},${Math.max(0, shade - 2)},${(alpha * 0.82).toFixed(3)})`;
+            ctx.lineWidth = Math.max(0.85, f.size * 0.78);
+            ctx.stroke();
+          }
+
+          ctx.save();
+          ctx.translate(f.x, f.y);
+          ctx.rotate(f.rot);
+          ctx.scale(Math.max(0.18, Math.abs(tumbleCos)), 1);
+
+          ctx.beginPath();
+          const pts = f.shape;
+          ctx.moveTo(pts[0][0] * f.size, pts[0][1] * f.size);
+          for (let p = 1; p < pts.length; p++) {
+            ctx.lineTo(pts[p][0] * f.size, pts[p][1] * f.size);
+          }
+          ctx.closePath();
+
+          if (f.kind === "spark") {
+            ctx.shadowColor = "rgba(255,255,255,0.45)";
+            ctx.shadowBlur = 4;
+          }
+
+          ctx.fillStyle = `rgba(${shade},${shade},${Math.max(0, shade - 3)},${alpha.toFixed(3)})`;
+          ctx.fill();
+
+          if (f.kind === "ash" && cooling > 0.35) {
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0] * f.size, pts[0][1] * f.size);
+            ctx.lineTo(pts[1][0] * f.size, pts[1][1] * f.size);
+            ctx.lineTo(pts[2][0] * f.size, pts[2][1] * f.size);
+            ctx.strokeStyle = `rgba(255,255,255,${(alpha * cooling * 0.85).toFixed(3)})`;
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        drawAsciiDrakon(now);
+
+        if (!prefersReduced) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      /* Init */
+      resizeAll();
+      for (let i = 0; i < baseCount; i++) {
+        flakes.push(makeFlake(true));
+      }
+      window.addEventListener("resize", resizeAll);
+
+      // Re-draw cleanly once Geist Pixel finishes loading
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          if (prefersReduced) drawAsciiDrakon(0);
+        });
+      }
+
+      if (prefersReduced) {
+        tick(0);
+      } else {
+        requestAnimationFrame(tick);
+      }
+    })();
+  </script>
+</body>
+</html>

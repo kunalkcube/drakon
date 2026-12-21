@@ -1,0 +1,77 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/drakon-runtime",
+    "crates/drakon-core",
+    "crates/drakon-mcp",
+    "crates/drakon-control",
+    "crates/drakon-tui",
+    "crates/drakon-acp",
+    "crates/drakon-cli",
+]
+
+[workspace.package]
+version = "0.1.5"
+edition = "2021"
+# Lowest toolchain the locked dependency tree builds with (uuid 1.29 needs 1.89); checked in CI.
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/kunalkcube/drakon"
+homepage = "https://github.com/kunalkcube/drakon"
+authors = ["kunalkcube"]
+keywords = ["agent", "llm", "cli", "tui", "acp"]
+categories = ["command-line-utilities", "development-tools"]
+# Released as GitHub binaries, not to crates.io.
+publish = false
+
+[workspace.dependencies]
+# Internal crates (1-way DAG)
+drakon-runtime = { path = "crates/drakon-runtime" }
+drakon-core = { path = "crates/drakon-core" }
+drakon-mcp = { path = "crates/drakon-mcp" }
+drakon-control = { path = "crates/drakon-control" }
+drakon-tui = { path = "crates/drakon-tui" }
+drakon-acp = { path = "crates/drakon-acp" }
+
+# Async & networking
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+axum = { version = "0.8", features = ["macros"] }
+http = "1"
+bytes = "1"
+url = "2"
+
+# Serialization, crypto, data & storage
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.9"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+# CLI, OS, filesystem & TUI
+clap = { version = "4", features = ["derive", "env"] }
+thiserror = "2"
+dirs = "6"
+fs2 = "0.4"
+walkdir = "2"
+nix = { version = "0.29", features = ["process", "signal", "term", "ioctl", "fs", "user"] }
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+pulldown-cmark = "0.13"
+unicode-width = "0.2"
+
+# Dev / test utilities
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3

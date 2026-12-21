@@ -1,0 +1,48 @@
+# cargo-deny: dependency licenses, security advisories, banned crates and sources.
+# Run locally with `cargo deny check`; CI runs the same command.
+
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# Each entry needs a reason and a way out. Vulnerabilities are never ignored here.
+ignore = [
+    # paste is unmaintained (not vulnerable); only ratatui 0.29 pulls it in. Drops out with a ratatui upgrade.
+    { id = "RUSTSEC-2024-0436", reason = "unmaintained, no vulnerability; transitive via ratatui 0.29" },
+    # chrono is unmaintained (not vulnerable); direct dependency in 7 files. Migrating off it is tracked separately.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no vulnerability; migration off chrono pending" },
+]
+
+[licenses]
+# Permissive licenses found in the dependency tree. Adding one is a reviewed decision.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace crates depend on each other by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

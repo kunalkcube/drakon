@@ -1,0 +1,32 @@
+[package]
+name = "drakon-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Drakon MCP client over stdio, a persistent daemon and Streamable HTTP."
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+dirs.workspace = true
+regex.workspace = true
+nix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+axum.workspace = true
