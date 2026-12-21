@@ -37,7 +37,7 @@ drakon-acp = { path = "crates/drakon-acp" }
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate"] }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 axum = { version = "0.8", features = ["macros"] }
 http = "1"
 bytes = "1"
