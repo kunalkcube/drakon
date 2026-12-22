@@ -687,190 +687,21 @@ impl Chat {
         agent: &mut dyn AgentHost,
         emit_deltas: bool,
     ) -> Result<Value, ProviderError> {
-        let parsed = parse_sse_events(events);
-        self.read_stream_parsed(&parsed, agent, emit_deltas)
-    }
-
-    fn read_stream_parsed(
-        &self,
-        events: &[(Option<String>, Value)],
-        agent: &mut dyn AgentHost,
-        emit_deltas: bool,
-    ) -> Result<Value, ProviderError> {
-        let mut content = String::new();
-        let mut reasoning = String::new();
-        let mut model: Option<Value> = None;
-        let mut finish: Option<String> = None;
-        let mut reasoning_details: Vec<Value> = Vec::new();
-        let mut calls: BTreeMap<i64, Map<String, Value>> = BTreeMap::new();
-        let mut usage = json!({});
-        let mut done = false;
+        let mut reply = ChatStream::default();
         let mut started_reasoning = false;
-        let mut refused = false;
-        for (_event, chunk) in events {
+        for (_event, chunk) in &parse_sse_events(events) {
             if agent.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            if chunk.as_str() == Some("[DONE]") {
-                done = true;
+            reply.push(chunk);
+            if reply.done || reply.failure.is_some() {
                 break;
             }
-            if !chunk.is_object() {
-                continue;
-            }
-            if let Some(error) = chunk.get("error").filter(|e| truthy(e)) {
-                let err = if error.is_object() {
-                    error.clone()
-                } else {
-                    json!({"message": error.as_str().unwrap_or_default()})
-                };
-                let code = err
-                    .get("code")
-                    .or_else(|| err.get("type"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                return Err(StreamFailure::new(code, json_text(&json!({"error": err})), None).into());
-            }
-            if let Some(m) = chunk.get("model").filter(|m| truthy(m)) {
-                model = Some(m.clone());
-            }
-            if let Some(u) = chunk.get("usage").filter(|u| truthy(u)) {
-                usage = u.clone();
-            }
-            for choice in chunk.get("choices").and_then(Value::as_array).into_iter().flatten() {
-                let delta = choice.get("delta").cloned().unwrap_or(json!({}));
-                refused = refused || delta.get("refusal").map(truthy).unwrap_or(false);
-                if let Some(details) = delta.get("reasoning_details").filter(|d| truthy(d)) {
-                    merge_stream_list(&mut reasoning_details, Some(details));
-                }
-                let piece = delta
-                    .get("reasoning_content")
-                    .filter(|p| truthy(p))
-                    .or_else(|| delta.get("reasoning").filter(|p| truthy(p)));
-                if let Some(Value::String(piece)) = piece {
-                    if !started_reasoning {
-                        started_reasoning = true;
-                        if emit_deltas {
-                            agent.on_stream("response.reasoning_summary_part.added", &json!({}));
-                        }
-                    }
-                    reasoning.push_str(piece);
-                    if emit_deltas {
-                        agent.on_stream("response.reasoning_summary_text.delta", &json!({"delta": piece}));
-                    }
-                }
-                if let Some(Value::String(piece)) = delta.get("content").filter(|c| truthy(c)) {
-                    content.push_str(piece);
-                    if emit_deltas {
-                        agent.on_stream("response.output_text.delta", &json!({"delta": piece}));
-                    }
-                }
-                for tc in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
-                    let index = tc.get("index").and_then(Value::as_i64).unwrap_or(calls.len() as i64);
-                    let slot = calls.entry(index).or_insert_with(|| {
-                        Map::from_iter([
-                            ("id".to_string(), Value::Null),
-                            ("type".to_string(), json!("function")),
-                            ("function".to_string(), json!({"name": "", "arguments": ""})),
-                        ])
-                    });
-                    if let Some(id) = tc.get("id").filter(|i| truthy(i)) {
-                        slot.insert("id".into(), id.clone());
-                    }
-                    if let Some(function) = tc.get("function").and_then(Value::as_object) {
-                        if !slot.get("function").map(Value::is_object).unwrap_or(false) {
-                            slot.insert("function".into(), json!({"name": "", "arguments": ""}));
-                        }
-                        if let Some(Value::Object(cur_fn)) = slot.get_mut("function") {
-                            if let Some(piece) = function.get("name").and_then(Value::as_str) {
-                                if !piece.is_empty() {
-                                    match cur_fn.get_mut("name") {
-                                        Some(Value::String(s)) => s.push_str(piece),
-                                        _ => {
-                                            cur_fn.insert("name".into(), Value::String(piece.to_string()));
-                                        }
-                                    }
-                                }
-                            }
-                            if let Some(piece) = function.get("arguments").and_then(Value::as_str) {
-                                if !piece.is_empty() {
-                                    match cur_fn.get_mut("arguments") {
-                                        Some(Value::String(s)) => s.push_str(piece),
-                                        _ => {
-                                            cur_fn.insert("arguments".into(), Value::String(piece.to_string()));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Keep vendor tool-call fields (e.g. Gemini's extra_content.google.thought_signature).
-                    for (k, v) in tc.as_object().into_iter().flatten() {
-                        if matches!(k.as_str(), "index" | "id" | "type" | "function") || v.is_null() {
-                            continue;
-                        }
-                        match (slot.get(k), v) {
-                            (Some(Value::Object(existing)), Value::Object(new)) => {
-                                let mut merged = existing.clone();
-                                merged.extend(new.clone());
-                                slot.insert(k.clone(), Value::Object(merged));
-                            }
-                            _ => {
-                                slot.insert(k.clone(), v.clone());
-                            }
-                        }
-                    }
-                }
-                if let Some(reason) = choice.get("finish_reason").filter(|r| truthy(r)) {
-                    finish = reason.as_str().map(str::to_string).or(Some(reason.to_string()));
-                }
+            if emit_deltas {
+                emit_chat_deltas(agent, chunk, &mut started_reasoning);
             }
         }
-        if !done && finish.is_none() {
-            return Err(StreamInterrupted("the stream ended before its final chunk".into()).into());
-        }
-        if started_reasoning {
-            agent.on_stream("response.reasoning_summary_part.done", &json!({}));
-        }
-        agent.on_stream("response.output_item.done", &json!({}));
-        agent.on_stream("response.completed", &json!({}));
-        let mut msg = Map::new();
-        msg.insert("role".into(), json!("assistant"));
-        msg.insert(
-            "content".into(),
-            if !content.is_empty() {
-                json!(content)
-            } else if calls.is_empty() {
-                Value::Null
-            } else {
-                json!("")
-            },
-        );
-        if !calls.is_empty() {
-            let mut list: Vec<Value> = Vec::new();
-            for (n, (_, mut call)) in std::mem::take(&mut calls).into_iter().enumerate() {
-                if !truthy(call.get("id").unwrap_or(&Value::Null)) {
-                    call.insert("id".into(), json!(format!("call_{n}")));
-                }
-                list.push(Value::Object(call));
-            }
-            msg.insert("tool_calls".into(), Value::Array(list));
-        }
-        if !reasoning.is_empty() {
-            msg.insert("reasoning_content".into(), json!(reasoning));
-        }
-        if !reasoning_details.is_empty() {
-            msg.insert("reasoning_details".into(), Value::Array(reasoning_details));
-        }
-        let finish = finish.unwrap_or_default();
-        Ok(json!({
-            "output": Value::Object(msg),
-            "usage": Chat::usage(&usage),
-            "model": model,
-            "status": if finish == "length" { "incomplete" } else { "completed" },
-            "refusal": if refused || finish == "content_filter" { json!({"type": "refusal"}) } else { Value::Null },
-            "incomplete_details": if finish == "length" { json!({"reason": "length"}) } else { Value::Null },
-        }))
+        reply.finish(agent)
     }
 }
 
@@ -1113,7 +944,7 @@ impl Provider for Chat {
             let cancel = agent.cancel_signal();
             let want_stream = body.get("stream").map(truthy).unwrap_or(true);
             let stall_opt = want_stream.then_some(stall);
-            let mut streamed_live = false;
+            let mut live: Option<ChatStream> = None;
             let mut reply = post_chat_request(
                 &*transport,
                 agent,
@@ -1124,14 +955,14 @@ impl Provider for Chat {
                 stall_opt,
                 want_stream,
                 cancel.clone(),
-                &mut streamed_live,
+                &mut live,
             )
             .await?;
             if reply.status == 400 && reply.body.contains("stream_options") && body.contains_key("stream_options") {
                 self.no_stream_options.store(true, std::sync::atomic::Ordering::Relaxed);
                 body.remove("stream_options");
                 agent.sending(&body, "messages", None);
-                streamed_live = false;
+                live = None;
                 reply = post_chat_request(
                     &*transport,
                     agent,
@@ -1142,7 +973,7 @@ impl Provider for Chat {
                     stall_opt,
                     want_stream,
                     cancel.clone(),
-                    &mut streamed_live,
+                    &mut live,
                 )
                 .await?;
             }
@@ -1151,7 +982,7 @@ impl Provider for Chat {
             if let Some(effort) = guessed.filter(|_| matches!(reply.status, 400 | 422)) {
                 body.remove("reasoning_effort");
                 agent.sending(&body, "messages", None);
-                streamed_live = false;
+                live = None;
                 reply = post_chat_request(
                     &*transport,
                     agent,
@@ -1162,7 +993,7 @@ impl Provider for Chat {
                     stall_opt,
                     want_stream,
                     cancel,
-                    &mut streamed_live,
+                    &mut live,
                 )
                 .await?;
                 if (200..300).contains(&reply.status) {
@@ -1180,11 +1011,16 @@ impl Provider for Chat {
             let streaming = is_sse_headers(&reply.headers) || (want_stream && !is_json_headers(&reply.headers));
             if streaming {
                 // The body is server-sent events: assemble them into the normalized response.
-                if let Some(parsed) = reply.events {
-                    return self.read_stream_parsed(&parsed, agent, !streamed_live);
+                if let Some(rest) = reply.events {
+                    if agent.is_cancelled() {
+                        return Err(ProviderError::Cancelled);
+                    }
+                    let mut live = live.unwrap_or_default();
+                    rest.iter().for_each(|(_, chunk)| live.push(chunk));
+                    return live.finish(agent);
                 }
                 let events = iter_sse(vec![reply.body.into_bytes()]);
-                return self.read_stream_inner(&events, agent, !streamed_live);
+                return self.read_stream_inner(&events, agent, live.is_none());
             }
             let data: Value = serde_json::from_str(&reply.body).map_err(|e| {
                 ProviderError::Other(format!("the API returned a response that could not be parsed ({e})"))
@@ -1204,6 +1040,210 @@ impl Provider for Chat {
     }
 }
 
+/// A streamed Chat reply, put together chunk by chunk so that no chunk has to be kept.
+#[derive(Default)]
+struct ChatStream {
+    content: String,
+    reasoning: String,
+    model: Option<Value>,
+    finish: Option<String>,
+    reasoning_details: Vec<Value>,
+    calls: BTreeMap<i64, Map<String, Value>>,
+    usage: Option<Value>,
+    done: bool,
+    refused: bool,
+    /// An error the service sent in place of the rest; nothing after it counts.
+    failure: Option<ProviderError>,
+}
+
+impl ChatStream {
+    fn push(&mut self, chunk: &Value) {
+        if self.done || self.failure.is_some() {
+            return;
+        }
+        if chunk.as_str() == Some("[DONE]") {
+            self.done = true;
+            return;
+        }
+        if !chunk.is_object() {
+            return;
+        }
+        if let Some(error) = chunk.get("error").filter(|e| truthy(e)) {
+            let err = if error.is_object() {
+                error.clone()
+            } else {
+                json!({"message": error.as_str().unwrap_or_default()})
+            };
+            let code = err
+                .get("code")
+                .or_else(|| err.get("type"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            self.failure = Some(StreamFailure::new(code, json_text(&json!({"error": err})), None).into());
+            return;
+        }
+        if let Some(m) = chunk.get("model").filter(|m| truthy(m)) {
+            self.model = Some(m.clone());
+        }
+        if let Some(u) = chunk.get("usage").filter(|u| truthy(u)) {
+            self.usage = Some(u.clone());
+        }
+        for choice in chunk.get("choices").and_then(Value::as_array).into_iter().flatten() {
+            let delta = choice.get("delta").unwrap_or(&Value::Null);
+            self.refused = self.refused || delta.get("refusal").map(truthy).unwrap_or(false);
+            if let Some(details) = delta.get("reasoning_details").filter(|d| truthy(d)) {
+                merge_stream_list(&mut self.reasoning_details, Some(details));
+            }
+            if let Some(piece) = reasoning_piece(delta) {
+                self.reasoning.push_str(piece);
+            }
+            if let Some(piece) = delta.get("content").and_then(Value::as_str) {
+                self.content.push_str(piece);
+            }
+            for tc in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                let index = tc
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(self.calls.len() as i64);
+                let slot = self.calls.entry(index).or_insert_with(|| {
+                    Map::from_iter([
+                        ("id".to_string(), Value::Null),
+                        ("type".to_string(), json!("function")),
+                        ("function".to_string(), json!({"name": "", "arguments": ""})),
+                    ])
+                });
+                if let Some(id) = tc.get("id").filter(|i| truthy(i)) {
+                    slot.insert("id".into(), id.clone());
+                }
+                if let Some(function) = tc.get("function").and_then(Value::as_object) {
+                    if !slot.get("function").map(Value::is_object).unwrap_or(false) {
+                        slot.insert("function".into(), json!({"name": "", "arguments": ""}));
+                    }
+                    if let Some(Value::Object(cur_fn)) = slot.get_mut("function") {
+                        if let Some(piece) = function.get("name").and_then(Value::as_str) {
+                            if !piece.is_empty() {
+                                match cur_fn.get_mut("name") {
+                                    Some(Value::String(s)) => s.push_str(piece),
+                                    _ => {
+                                        cur_fn.insert("name".into(), Value::String(piece.to_string()));
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(piece) = function.get("arguments").and_then(Value::as_str) {
+                            if !piece.is_empty() {
+                                match cur_fn.get_mut("arguments") {
+                                    Some(Value::String(s)) => s.push_str(piece),
+                                    _ => {
+                                        cur_fn.insert("arguments".into(), Value::String(piece.to_string()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // Keep vendor tool-call fields (e.g. Gemini's extra_content.google.thought_signature).
+                for (k, v) in tc.as_object().into_iter().flatten() {
+                    if matches!(k.as_str(), "index" | "id" | "type" | "function") || v.is_null() {
+                        continue;
+                    }
+                    match (slot.get(k), v) {
+                        (Some(Value::Object(existing)), Value::Object(new)) => {
+                            let mut merged = existing.clone();
+                            merged.extend(new.clone());
+                            slot.insert(k.clone(), Value::Object(merged));
+                        }
+                        _ => {
+                            slot.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+            }
+            if let Some(reason) = choice.get("finish_reason").filter(|r| truthy(r)) {
+                self.finish = reason.as_str().map(str::to_string).or(Some(reason.to_string()));
+            }
+        }
+    }
+
+    /// The normalized response, once the stream is over.
+    fn finish(self, agent: &mut dyn AgentHost) -> Result<Value, ProviderError> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        if !self.done && self.finish.is_none() {
+            return Err(StreamInterrupted("the stream ended before its final chunk".into()).into());
+        }
+        if !self.reasoning.is_empty() {
+            agent.on_stream("response.reasoning_summary_part.done", &json!({}));
+        }
+        agent.on_stream("response.output_item.done", &json!({}));
+        agent.on_stream("response.completed", &json!({}));
+        let mut msg = Map::new();
+        msg.insert("role".into(), json!("assistant"));
+        msg.insert(
+            "content".into(),
+            if !self.content.is_empty() {
+                json!(self.content)
+            } else if self.calls.is_empty() {
+                Value::Null
+            } else {
+                json!("")
+            },
+        );
+        if !self.calls.is_empty() {
+            let mut list: Vec<Value> = Vec::new();
+            for (n, (_, mut call)) in self.calls.into_iter().enumerate() {
+                if !truthy(call.get("id").unwrap_or(&Value::Null)) {
+                    call.insert("id".into(), json!(format!("call_{n}")));
+                }
+                list.push(Value::Object(call));
+            }
+            msg.insert("tool_calls".into(), Value::Array(list));
+        }
+        if !self.reasoning.is_empty() {
+            msg.insert("reasoning_content".into(), json!(self.reasoning));
+        }
+        if !self.reasoning_details.is_empty() {
+            msg.insert("reasoning_details".into(), Value::Array(self.reasoning_details));
+        }
+        let finish = self.finish.unwrap_or_default();
+        Ok(json!({
+            "output": Value::Object(msg),
+            "usage": Chat::usage(&self.usage.unwrap_or(json!({}))),
+            "model": self.model,
+            "status": if finish == "length" { "incomplete" } else { "completed" },
+            "refusal": if self.refused || finish == "content_filter" { json!({"type": "refusal"}) } else { Value::Null },
+            "incomplete_details": if finish == "length" { json!({"reason": "length"}) } else { Value::Null },
+        }))
+    }
+}
+
+/// The reasoning text of a chunk; services name the field differently.
+fn reasoning_piece(delta: &Value) -> Option<&str> {
+    delta
+        .get("reasoning_content")
+        .filter(|p| truthy(p))
+        .or_else(|| delta.get("reasoning").filter(|p| truthy(p)))
+        .and_then(Value::as_str)
+}
+
+/// Relay a chunk's text and reasoning as Responses events.
+fn emit_chat_deltas(agent: &dyn AgentHost, chunk: &Value, started_reasoning: &mut bool) {
+    for choice in chunk.get("choices").and_then(Value::as_array).into_iter().flatten() {
+        let Some(delta) = choice.get("delta") else { continue };
+        if let Some(piece) = reasoning_piece(delta) {
+            if !*started_reasoning {
+                *started_reasoning = true;
+                agent.on_stream("response.reasoning_summary_part.added", &json!({}));
+            }
+            agent.on_stream("response.reasoning_summary_text.delta", &json!({"delta": piece}));
+        }
+        if let Some(Value::String(piece)) = delta.get("content").filter(|c| truthy(c)) {
+            agent.on_stream("response.output_text.delta", &json!({"delta": piece}));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn post_chat_request(
     transport: &dyn HttpTransport,
@@ -1215,29 +1255,13 @@ async fn post_chat_request(
     stall_timeout: Option<std::time::Duration>,
     want_stream: bool,
     cancel: Option<CancelSignal>,
-    streamed_live: &mut bool,
+    live: &mut Option<ChatStream>,
 ) -> Result<HttpReply, ProviderError> {
-    let mut live_started_reasoning = false;
+    let mut started_reasoning = false;
     let agent_ref: &mut dyn AgentHost = &mut *agent;
     let mut on_live = move |_kind: &str, chunk: &Value| {
-        *streamed_live = true;
-        for choice in chunk.get("choices").and_then(Value::as_array).into_iter().flatten() {
-            let Some(delta) = choice.get("delta") else { continue };
-            let piece = delta
-                .get("reasoning_content")
-                .filter(|p| truthy(p))
-                .or_else(|| delta.get("reasoning").filter(|p| truthy(p)));
-            if let Some(Value::String(piece)) = piece {
-                if !live_started_reasoning {
-                    live_started_reasoning = true;
-                    agent_ref.on_stream("response.reasoning_summary_part.added", &json!({}));
-                }
-                agent_ref.on_stream("response.reasoning_summary_text.delta", &json!({"delta": piece}));
-            }
-            if let Some(Value::String(piece)) = delta.get("content").filter(|c| truthy(c)) {
-                agent_ref.on_stream("response.output_text.delta", &json!({"delta": piece}));
-            }
-        }
+        live.get_or_insert_with(ChatStream::default).push(chunk);
+        emit_chat_deltas(agent_ref, chunk, &mut started_reasoning);
     };
     let request = HttpRequest {
         url,

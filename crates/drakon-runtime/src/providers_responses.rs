@@ -129,12 +129,12 @@ impl Responses {
         };
         let cancel = agent.cancel_signal();
         let serialized_body = serde_json::to_string(&body).unwrap_or_default();
-        let mut streamed_live = false;
+        let mut live: Option<ResponseStream> = None;
         let reply = {
             let agent_ref: &mut dyn AgentHost = &mut *agent;
-            let streamed_live_ref = &mut streamed_live;
+            let live_ref = &mut live;
             let mut on_live = move |kind: &str, data: &Value| {
-                *streamed_live_ref = true;
+                live_ref.get_or_insert_with(ResponseStream::default).push(kind, data);
                 agent_ref.on_stream(kind, data);
             };
             let request = HttpRequest {
@@ -154,16 +154,12 @@ impl Responses {
         let out = if is_sse_headers(&reply.headers)
             || (truthy(body.get("stream").unwrap_or(&Value::Null)) && !is_json_headers(&reply.headers))
         {
-            if let Some(parsed) = reply.events {
-                read_stream_parsed(&parsed, |kind, data| {
-                    if !streamed_live {
-                        agent.on_stream(kind, data);
-                    }
-                })?
+            if reply.events.is_some() {
+                live.unwrap_or_default().finish()?
             } else {
                 let events = iter_sse(vec![reply.body.into_bytes()]);
                 read_stream(&events, |kind, data| {
-                    if !streamed_live {
+                    if live.is_none() {
                         agent.on_stream(kind, data);
                     }
                 })?

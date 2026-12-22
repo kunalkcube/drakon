@@ -303,184 +303,31 @@ impl Anthropic {
 
     /// Read a streamed Messages reply into a final message object.
     pub fn read_stream(&self, events: &[SseEvent], agent: &mut dyn AgentHost) -> Result<Value, ProviderError> {
-        let parsed = parse_sse_events(events);
-        self.read_stream_parsed(&parsed, agent, true)
+        self.read_stream_inner(events, agent, true)
     }
 
-    fn read_stream_parsed(
+    fn read_stream_inner(
         &self,
-        events: &[(Option<String>, Value)],
+        events: &[SseEvent],
         agent: &mut dyn AgentHost,
         emit_stream: bool,
     ) -> Result<Value, ProviderError> {
-        fn append_str(entry: &mut Map<String, Value>, key: &str, piece: &str) {
-            if piece.is_empty() {
-                if !entry.contains_key(key) {
-                    entry.insert(key.to_string(), Value::String(String::new()));
-                }
-                return;
-            }
-            match entry.get_mut(key) {
-                Some(Value::String(existing)) => existing.push_str(piece),
-                _ => {
-                    entry.insert(key.to_string(), Value::String(piece.to_string()));
-                }
-            }
-        }
-
-        let mut message = Map::new();
-        let mut usage = Map::new();
-        let mut blocks: BTreeMap<usize, Map<String, Value>> = BTreeMap::new();
+        let mut reply = MessageStream::default();
         let mut kinds: BTreeMap<usize, String> = BTreeMap::new();
-        let mut stop_reason: Option<Value> = None;
-        let mut saw_stop = false;
-
-        for (event_name, d) in events {
+        for (event_name, d) in &parse_sse_events(events) {
             if agent.is_cancelled() {
                 return Err(ProviderError::Cancelled);
-            }
-            if !d.is_object() {
-                continue;
             }
             let kind = sse_event_kind(event_name.as_deref(), d);
             if emit_stream {
                 emit_anthropic_live_event(agent, kind, d, &mut kinds);
             }
-            match kind {
-                "message_start" => {
-                    if let Some(msg) = d.get("message").and_then(Value::as_object) {
-                        message = msg.clone();
-                        if let Some(u) = msg.get("usage").and_then(Value::as_object) {
-                            usage = u.clone();
-                        }
-                        blocks.clear();
-                        if let Some(content) = msg.get("content").and_then(Value::as_array) {
-                            for (idx, b) in content.iter().enumerate() {
-                                if let Some(obj) = b.as_object() {
-                                    blocks.insert(idx, obj.clone());
-                                }
-                            }
-                        }
-                    }
-                }
-                "content_block_start" => {
-                    let Some(slot) = d
-                        .get("index")
-                        .and_then(Value::as_i64)
-                        .and_then(|i| usize::try_from(i).ok())
-                    else {
-                        continue;
-                    };
-                    let block = d.get("content_block").cloned().unwrap_or(json!({}));
-                    let mut obj = block.as_object().cloned().unwrap_or_default();
-                    // Text blocks arrive empty and grow by deltas.
-                    if obj.get("type").and_then(Value::as_str) == Some("text") && !obj.contains_key("text") {
-                        obj.insert("text".into(), json!(""));
-                    }
-                    blocks.insert(slot, obj);
-                }
-                "content_block_delta" => {
-                    let Some(slot) = d
-                        .get("index")
-                        .and_then(Value::as_i64)
-                        .and_then(|i| usize::try_from(i).ok())
-                    else {
-                        continue;
-                    };
-                    let Some(delta) = d.get("delta") else {
-                        continue;
-                    };
-                    let entry = blocks.entry(slot).or_default();
-                    match delta.get("type").and_then(Value::as_str) {
-                        Some("text_delta") => {
-                            let text = delta.get("text").and_then(Value::as_str).unwrap_or("");
-                            append_str(entry, "text", text);
-                        }
-                        Some("thinking_delta") => {
-                            let thinking = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
-                            append_str(entry, "thinking", thinking);
-                        }
-                        Some("signature_delta") => {
-                            let signature = delta.get("signature").and_then(Value::as_str).unwrap_or("");
-                            append_str(entry, "signature", signature);
-                        }
-                        Some("input_json_delta") => {
-                            let piece = delta.get("partial_json").and_then(Value::as_str).unwrap_or("");
-                            append_str(entry, "_partial_json", piece);
-                        }
-                        _ => {}
-                    }
-                }
-                "content_block_stop" => {
-                    let Some(slot) = d
-                        .get("index")
-                        .and_then(Value::as_i64)
-                        .and_then(|i| usize::try_from(i).ok())
-                    else {
-                        continue;
-                    };
-                    // A streamed tool input is assembled here: valid JSON object becomes `input`;
-                    // non-object or malformed JSON is kept verbatim in `_raw_input` so digest/agent
-                    // rejects it instead of corrupting the transcript or executing with `{}`.
-                    if let Some(entry) = blocks.get_mut(&slot) {
-                        if let Some(partial) = entry.remove("_partial_json") {
-                            let raw = partial.as_str().unwrap_or("");
-                            if raw.trim().is_empty() {
-                                entry.insert("input".into(), json!({}));
-                            } else if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
-                                if parsed.is_object() {
-                                    entry.insert("input".into(), parsed);
-                                } else {
-                                    entry.insert("input".into(), json!({}));
-                                    entry.insert("_raw_input".into(), Value::String(raw.to_string()));
-                                }
-                            } else {
-                                entry.insert("input".into(), json!({}));
-                                entry.insert("_raw_input".into(), Value::String(raw.to_string()));
-                            }
-                        }
-                    }
-                }
-                "message_delta" => {
-                    if let Some(delta) = d.get("delta").and_then(Value::as_object) {
-                        if let Some(sr) = delta.get("stop_reason") {
-                            stop_reason = Some(sr.clone());
-                        }
-                        if let Some(details) = delta.get("stop_details") {
-                            message.insert("stop_details".into(), details.clone());
-                        }
-                    }
-                    // Anthropic places message_delta usage at top-level `d["usage"]`; fall back to `delta["usage"]`.
-                    let delta_usage = d
-                        .get("usage")
-                        .and_then(Value::as_object)
-                        .or_else(|| d.get("delta").and_then(|dl| dl.get("usage")).and_then(Value::as_object));
-                    if let Some(u) = delta_usage {
-                        for (k, v) in u {
-                            usage.insert(k.clone(), v.clone());
-                        }
-                    }
-                }
-                "message_stop" => {
-                    saw_stop = true;
-                }
-                "error" => {
-                    let err = d.get("error").cloned().unwrap_or(Value::Null);
-                    let code = err.get("type").and_then(Value::as_str).map(str::to_string);
-                    return Err(StreamFailure::new(code, json_text(&json!({"error": err})), None).into());
-                }
-                _ => {}
+            reply.push(kind, d);
+            if reply.failure.is_some() {
+                break;
             }
         }
-        if !saw_stop && stop_reason.is_none() {
-            // The stream ended before message_delta/message_stop: not a reply, retry rather than keep it.
-            return Err(StreamInterrupted("the stream ended before message_stop (no stop_reason)".into()).into());
-        }
-        let content: Vec<Value> = blocks.into_values().map(Value::Object).collect();
-        message.insert("content".into(), Value::Array(content));
-        message.insert("stop_reason".into(), stop_reason.unwrap_or(Value::Null));
-        message.insert("usage".into(), Value::Object(usage));
-        Ok(Value::Object(message))
+        reply.finish()
     }
 
     /// A finished Messages reply in the shape the agent reads from every provider. Passed on raw, its cached tokens
@@ -861,14 +708,14 @@ impl Provider for Anthropic {
                 headers.insert("x-api-key".into(), token);
             }
             let cancel = agent.cancel_signal();
-            let mut streamed_live = false;
+            let mut live: Option<MessageStream> = None;
             let mut live_kinds: BTreeMap<usize, String> = BTreeMap::new();
             let reply = {
                 let agent_ref: &mut dyn AgentHost = &mut *agent;
-                let streamed_live_ref = &mut streamed_live;
+                let live_ref = &mut live;
                 let live_kinds_ref = &mut live_kinds;
                 let mut on_live = move |kind: &str, d: &Value| {
-                    *streamed_live_ref = true;
+                    live_ref.get_or_insert_with(MessageStream::default).push(kind, d);
                     emit_anthropic_live_event(agent_ref, kind, d, live_kinds_ref);
                 };
                 let request = HttpRequest {
@@ -895,12 +742,14 @@ impl Provider for Anthropic {
                     d.get("content").map(Value::is_array).unwrap_or(false)
                         && d.get("stop_reason").map(|v| !v.is_null()).unwrap_or(false)
                 })?
-            } else if let Some(parsed) = reply.events {
-                self.read_stream_parsed(&parsed, agent, !streamed_live)?
+            } else if reply.events.is_some() {
+                if agent.is_cancelled() {
+                    return Err(ProviderError::Cancelled);
+                }
+                live.unwrap_or_default().finish()?
             } else {
                 let events = iter_sse(vec![reply.body.into_bytes()]);
-                let parsed = parse_sse_events(&events);
-                self.read_stream_parsed(&parsed, agent, !streamed_live)?
+                self.read_stream_inner(&events, agent, live.is_none())?
             };
             if result.get("stop_reason").and_then(Value::as_str) == Some("tool_use")
                 && agent.cfg().get("cache_keepalive_s").map(truthy).unwrap_or(false)
@@ -979,6 +828,183 @@ impl Provider for Anthropic {
             let data = check_json_reply(data, |d| d.get("usage").map(Value::is_object).unwrap_or(false))?;
             Ok(Anthropic::usage(&data))
         })
+    }
+}
+
+/// A streamed Messages reply, put together event by event so that no event has to be kept.
+#[derive(Default)]
+struct MessageStream {
+    message: Map<String, Value>,
+    usage: Map<String, Value>,
+    blocks: BTreeMap<usize, Map<String, Value>>,
+    stop_reason: Option<Value>,
+    saw_stop: bool,
+    /// An error the service sent in place of the rest; nothing after it counts.
+    failure: Option<ProviderError>,
+}
+
+impl MessageStream {
+    fn push(&mut self, kind: &str, d: &Value) {
+        if self.failure.is_some() || !d.is_object() {
+            return;
+        }
+        match kind {
+            "message_start" => {
+                if let Some(msg) = d.get("message").and_then(Value::as_object) {
+                    self.message = msg.clone();
+                    if let Some(u) = msg.get("usage").and_then(Value::as_object) {
+                        self.usage = u.clone();
+                    }
+                    self.blocks.clear();
+                    if let Some(content) = msg.get("content").and_then(Value::as_array) {
+                        for (idx, b) in content.iter().enumerate() {
+                            if let Some(obj) = b.as_object() {
+                                self.blocks.insert(idx, obj.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            "content_block_start" => {
+                let Some(slot) = d
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .and_then(|i| usize::try_from(i).ok())
+                else {
+                    return;
+                };
+                let block = d.get("content_block").cloned().unwrap_or(json!({}));
+                let mut obj = block.as_object().cloned().unwrap_or_default();
+                // Text blocks arrive empty and grow by deltas.
+                if obj.get("type").and_then(Value::as_str) == Some("text") && !obj.contains_key("text") {
+                    obj.insert("text".into(), json!(""));
+                }
+                self.blocks.insert(slot, obj);
+            }
+            "content_block_delta" => {
+                let Some(slot) = d
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .and_then(|i| usize::try_from(i).ok())
+                else {
+                    return;
+                };
+                let Some(delta) = d.get("delta") else {
+                    return;
+                };
+                let entry = self.blocks.entry(slot).or_default();
+                match delta.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => {
+                        let text = delta.get("text").and_then(Value::as_str).unwrap_or("");
+                        append_str(entry, "text", text);
+                    }
+                    Some("thinking_delta") => {
+                        let thinking = delta.get("thinking").and_then(Value::as_str).unwrap_or("");
+                        append_str(entry, "thinking", thinking);
+                    }
+                    Some("signature_delta") => {
+                        let signature = delta.get("signature").and_then(Value::as_str).unwrap_or("");
+                        append_str(entry, "signature", signature);
+                    }
+                    Some("input_json_delta") => {
+                        let piece = delta.get("partial_json").and_then(Value::as_str).unwrap_or("");
+                        append_str(entry, "_partial_json", piece);
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let Some(slot) = d
+                    .get("index")
+                    .and_then(Value::as_i64)
+                    .and_then(|i| usize::try_from(i).ok())
+                else {
+                    return;
+                };
+                // A streamed tool input is assembled here: valid JSON object becomes `input`;
+                // non-object or malformed JSON is kept verbatim in `_raw_input` so digest/agent
+                // rejects it instead of corrupting the transcript or executing with `{}`.
+                if let Some(entry) = self.blocks.get_mut(&slot) {
+                    if let Some(partial) = entry.remove("_partial_json") {
+                        let raw = partial.as_str().unwrap_or("");
+                        if raw.trim().is_empty() {
+                            entry.insert("input".into(), json!({}));
+                        } else if let Ok(parsed) = serde_json::from_str::<Value>(raw) {
+                            if parsed.is_object() {
+                                entry.insert("input".into(), parsed);
+                            } else {
+                                entry.insert("input".into(), json!({}));
+                                entry.insert("_raw_input".into(), Value::String(raw.to_string()));
+                            }
+                        } else {
+                            entry.insert("input".into(), json!({}));
+                            entry.insert("_raw_input".into(), Value::String(raw.to_string()));
+                        }
+                    }
+                }
+            }
+            "message_delta" => {
+                if let Some(delta) = d.get("delta").and_then(Value::as_object) {
+                    if let Some(sr) = delta.get("stop_reason") {
+                        self.stop_reason = Some(sr.clone());
+                    }
+                    if let Some(details) = delta.get("stop_details") {
+                        self.message.insert("stop_details".into(), details.clone());
+                    }
+                }
+                // Anthropic places message_delta usage at top-level `d["usage"]`; fall back to `delta["usage"]`.
+                let delta_usage = d
+                    .get("usage")
+                    .and_then(Value::as_object)
+                    .or_else(|| d.get("delta").and_then(|dl| dl.get("usage")).and_then(Value::as_object));
+                if let Some(u) = delta_usage {
+                    for (k, v) in u {
+                        self.usage.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            "message_stop" => {
+                self.saw_stop = true;
+            }
+            "error" => {
+                let err = d.get("error").cloned().unwrap_or(Value::Null);
+                let code = err.get("type").and_then(Value::as_str).map(str::to_string);
+                self.failure = Some(StreamFailure::new(code, json_text(&json!({"error": err})), None).into());
+            }
+            _ => {}
+        }
+    }
+
+    /// The final message object, once the stream is over.
+    fn finish(mut self) -> Result<Value, ProviderError> {
+        if let Some(failure) = self.failure {
+            return Err(failure);
+        }
+        if !self.saw_stop && self.stop_reason.is_none() {
+            // The stream ended before message_delta/message_stop: not a reply, retry rather than keep it.
+            return Err(StreamInterrupted("the stream ended before message_stop (no stop_reason)".into()).into());
+        }
+        let content: Vec<Value> = self.blocks.into_values().map(Value::Object).collect();
+        self.message.insert("content".into(), Value::Array(content));
+        self.message
+            .insert("stop_reason".into(), self.stop_reason.unwrap_or(Value::Null));
+        self.message.insert("usage".into(), Value::Object(self.usage));
+        Ok(Value::Object(self.message))
+    }
+}
+
+fn append_str(entry: &mut Map<String, Value>, key: &str, piece: &str) {
+    if piece.is_empty() {
+        if !entry.contains_key(key) {
+            entry.insert(key.to_string(), Value::String(String::new()));
+        }
+        return;
+    }
+    match entry.get_mut(key) {
+        Some(Value::String(existing)) => existing.push_str(piece),
+        _ => {
+            entry.insert(key.to_string(), Value::String(piece.to_string()));
+        }
     }
 }
 

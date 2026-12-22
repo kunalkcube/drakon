@@ -332,23 +332,27 @@ pub(crate) fn parse_sse_events(events: &[SseEvent]) -> Vec<(Option<String>, Valu
     out
 }
 
-/// Assemble already-parsed SSE events from a Responses API stream into a response object.
-pub(crate) fn read_stream_parsed(
-    events: &[(Option<String>, Value)],
-    mut listener: impl FnMut(&str, &Value),
-) -> Result<Value, ProviderError> {
-    let mut items: Vec<(i64, Value)> = Vec::new();
-    for (event, d) in events {
-        let kind = sse_event_kind(event.as_deref(), d);
-        listener(kind, d);
+/// A streamed Responses API reply, put together event by event so that no event has to be kept.
+#[derive(Default)]
+pub(crate) struct ResponseStream {
+    items: Vec<(i64, Value)>,
+    /// Set by the event that ends the reply; nothing after it counts.
+    outcome: Option<Result<Value, ProviderError>>,
+}
+
+impl ResponseStream {
+    pub(crate) fn push(&mut self, kind: &str, d: &Value) {
+        if self.outcome.is_some() {
+            return;
+        }
         match kind {
             "response.output_item.done" => {
                 if let Some(item) = d.get("item").filter(|i| i.is_object()) {
                     let index = d
                         .get("output_index")
                         .and_then(Value::as_i64)
-                        .unwrap_or(items.len() as i64);
-                    items.push((index, item.clone()));
+                        .unwrap_or(self.items.len() as i64);
+                    self.items.push((index, item.clone()));
                 }
             }
             "response.completed" | "response.incomplete" => {
@@ -356,14 +360,15 @@ pub(crate) fn read_stream_parsed(
                     Some(Value::Object(obj)) => obj.clone(),
                     _ => Map::new(),
                 };
-                if !items.is_empty() {
+                if !self.items.is_empty() {
+                    let mut items = std::mem::take(&mut self.items);
                     items.sort_by_key(|(index, _)| *index);
                     final_obj.insert(
                         "output".into(),
                         Value::Array(items.into_iter().map(|(_, item)| item).collect()),
                     );
                 }
-                return Ok(Value::Object(final_obj));
+                self.outcome = Some(Ok(Value::Object(final_obj)));
             }
             "response.failed" => {
                 let err = d
@@ -372,7 +377,9 @@ pub(crate) fn read_stream_parsed(
                     .cloned()
                     .unwrap_or(Value::Null);
                 let code = err.get("code").and_then(Value::as_str).map(str::to_string);
-                return Err(StreamFailure::new(code, json_text(&json!({"error": err})), None).into());
+                self.outcome = Some(Err(
+                    StreamFailure::new(code, json_text(&json!({"error": err})), None).into()
+                ));
             }
             "error" => {
                 let code = d.get("code").and_then(Value::as_str).map(str::to_string).or_else(|| {
@@ -381,21 +388,33 @@ pub(crate) fn read_stream_parsed(
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 });
-                return Err(StreamFailure::new(code, json_text(d), None).into());
+                self.outcome = Some(Err(StreamFailure::new(code, json_text(d), None).into()));
             }
             _ => {}
         }
     }
-    Err(StreamInterrupted("the stream ended before response.completed".into()).into())
+
+    pub(crate) fn finish(self) -> Result<Value, ProviderError> {
+        self.outcome
+            .unwrap_or_else(|| Err(StreamInterrupted("the stream ended before response.completed".into()).into()))
+    }
 }
 
 /// Assemble a streamed Responses API call into the response object a non-streamed call returns.
 ///
 /// Output items come from `response.output_item.done` (complete items, including encrypted reasoning); the final
 /// `response.completed` (or `response.incomplete`) supplies status and usage. Anything else is a failure.
-pub fn read_stream(events: &[SseEvent], listener: impl FnMut(&str, &Value)) -> Result<Value, ProviderError> {
-    let parsed = parse_sse_events(events);
-    read_stream_parsed(&parsed, listener)
+pub fn read_stream(events: &[SseEvent], mut listener: impl FnMut(&str, &Value)) -> Result<Value, ProviderError> {
+    let mut reply = ResponseStream::default();
+    for (event, d) in &parse_sse_events(events) {
+        let kind = sse_event_kind(event.as_deref(), d);
+        listener(kind, d);
+        reply.push(kind, d);
+        if reply.outcome.is_some() {
+            break;
+        }
+    }
+    reply.finish()
 }
 
 /// A non-streamed reply that came with HTTP 200.
@@ -821,7 +840,8 @@ pub struct HttpReply {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: String,
-    /// Pre-parsed SSE `(event_name, json_value)` events captured in a single pass during streaming transport.
+    /// The parsed SSE `(event_name, json_value)` events the listener was not given: only the closing `[DONE]`, or all
+    /// of them when the request had no listener. Keeping a long reply's events takes many times its text in memory.
     pub events: Option<Vec<(Option<String>, Value)>>,
 }
 
@@ -932,32 +952,34 @@ pub(crate) fn is_json_headers(headers: &BTreeMap<String, String>) -> bool {
         .unwrap_or(false)
 }
 
+/// Hand one SSE event to the listener, or keep it when there is none. Returns whether it was part of a reply.
 fn handle_sse_event(
     listener: &mut Option<SseListener<'_>>,
-    parsed_events: &mut Vec<(Option<String>, Value)>,
+    kept: &mut Vec<(Option<String>, Value)>,
     done: &mut bool,
     ev: SseEvent,
-) {
+) -> bool {
     let (event_name, data) = ev;
     if *done {
-        return;
+        return false;
     }
     let trimmed = data.trim();
     if trimmed == "[DONE]" {
         *done = true;
-        parsed_events.push((None, Value::String("[DONE]".into())));
-        return;
+        kept.push((None, Value::String("[DONE]".into())));
+        return true;
     }
     if trimmed.is_empty() {
-        return;
+        return false;
     }
-    if let Ok(val) = serde_json::from_str::<Value>(&data) {
-        if let Some(cb) = listener.as_deref_mut() {
-            let kind = sse_event_kind(event_name.as_deref(), &val);
-            cb(kind, &val);
-        }
-        parsed_events.push((event_name, val));
+    let Ok(val) = serde_json::from_str::<Value>(&data) else {
+        return false;
+    };
+    match listener.as_deref_mut() {
+        Some(cb) => cb(sse_event_kind(event_name.as_deref(), &val), &val),
+        None => kept.push((event_name, val)),
     }
+    true
 }
 
 impl HttpTransport for ReqwestTransport {
@@ -1020,7 +1042,8 @@ impl ReqwestTransport {
         let mut raw_body: Vec<u8> = Vec::new();
         let mut total_bytes: usize = 0;
         let mut sse_parser = SseParser::new();
-        let mut parsed_events: Vec<(Option<String>, Value)> = Vec::new();
+        let mut kept_events: Vec<(Option<String>, Value)> = Vec::new();
+        let mut is_reply = false;
         let mut sse_done = false;
         let mut received_any = false;
         let mut last_event_at = tokio::time::Instant::now();
@@ -1065,7 +1088,7 @@ impl ReqwestTransport {
                         let mut got_event = false;
                         sse_parser.push_bytes(&chunk, &mut |ev| {
                             got_event = true;
-                            handle_sse_event(&mut request.listener, &mut parsed_events, &mut sse_done, ev);
+                            is_reply |= handle_sse_event(&mut request.listener, &mut kept_events, &mut sse_done, ev);
                         });
                         if got_event {
                             last_event_at = tokio::time::Instant::now();
@@ -1092,7 +1115,7 @@ impl ReqwestTransport {
         }
         if is_sse {
             sse_parser.finish(&mut |ev| {
-                handle_sse_event(&mut request.listener, &mut parsed_events, &mut sse_done, ev);
+                is_reply |= handle_sse_event(&mut request.listener, &mut kept_events, &mut sse_done, ev);
             });
         }
         let body = if explicit_sse {
@@ -1100,11 +1123,7 @@ impl ReqwestTransport {
         } else {
             String::from_utf8_lossy(&raw_body).into_owned()
         };
-        let events = if explicit_sse || (is_sse && !parsed_events.is_empty()) {
-            Some(parsed_events)
-        } else {
-            None
-        };
+        let events = (explicit_sse || is_reply).then_some(kept_events);
         Ok(HttpReply {
             status,
             headers,

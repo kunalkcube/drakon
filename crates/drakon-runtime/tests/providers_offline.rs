@@ -728,6 +728,34 @@ async fn reqwest_transport_streams_sse_live_without_double_emission() {
 }
 
 #[tokio::test]
+async fn a_streamed_reply_is_not_kept_piece_by_piece() {
+    let piece = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"}}]}\n\n";
+    let text = format!("{}data: [DONE]\n\n", piece.repeat(1000));
+    let app = axum::Router::new().fallback(move || {
+        let text = text.clone();
+        async move { ([("content-type", "text/event-stream")], text) }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut heard = 0;
+    let mut count = |_: &str, _: &Value| heard += 1;
+    let request = HttpRequest {
+        url: &url,
+        headers: BTreeMap::new(),
+        body: "{}".into(),
+        timeout: std::time::Duration::from_secs(5),
+        stall_timeout: None,
+        stream: true,
+        listener: Some(&mut count),
+    };
+    let reply = ReqwestTransport.post(request).await.unwrap();
+    assert_eq!(heard, 1000);
+    assert_eq!(reply.events, Some(vec![(None, Value::String("[DONE]".into()))]));
+}
+
+#[tokio::test]
 async fn reqwest_transport_cancels_in_flight_stream() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
