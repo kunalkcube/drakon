@@ -5,9 +5,43 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
   <meta name="theme-color" content="#080706" />
-  <title>Drakon, a coding agent in one Rust binary</title>
-  <meta name="description" content="Drakon is a coding agent for your terminal, in one Rust binary. Use it with a ChatGPT plan, an API key or a local model. For Linux, macOS, and Windows through WSL2." />
+  <title>Drakon: coding agent for your terminal, in one Rust binary</title>
+  <meta name="description" content="Drakon is a free, open-source coding agent for the terminal. Use your ChatGPT plan, an API key or a local model. For Linux, macOS, and Windows through WSL2." />
+  <meta name="robots" content="max-image-preview:large" />
+  <link rel="canonical" href="https://kunalkcube.github.io/drakon/" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Drakon" />
+  <meta property="og:title" content="Drakon: coding agent for your terminal, in one Rust binary" />
+  <meta property="og:description" content="Drakon is a free, open-source coding agent for the terminal. Use your ChatGPT plan, an API key or a local model. For Linux, macOS, and Windows through WSL2." />
+  <meta property="og:url" content="https://kunalkcube.github.io/drakon/" />
+  <meta property="og:image" content="https://kunalkcube.github.io/drakon/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="A white dot-matrix dragon with burning eyes looking over the top of a terminal that runs Drakon" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Drakon",
+    "description": "Drakon is a free, open-source coding agent for the terminal. Use your ChatGPT plan, an API key or a local model. For Linux, macOS, and Windows through WSL2.",
+    "url": "https://kunalkcube.github.io/drakon/",
+    "image": "https://kunalkcube.github.io/drakon/share.jpg",
+    "screenshot": "https://kunalkcube.github.io/drakon/screenshot.png",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows (WSL2)",
+    "programmingLanguage": "Rust",
+    "license": "https://github.com/kunalkcube/drakon/blob/main/LICENSE",
+    "downloadUrl": "https://github.com/kunalkcube/drakon/releases/latest",
+    "sameAs": "https://github.com/kunalkcube/drakon",
+    "author": { "@type": "Person", "name": "kunalkcube", "url": "https://github.com/kunalkcube" },
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="preload" as="font" type="font/woff2" href="https://cdn.jsdelivr.net/npm/geist@1.10.0/dist/fonts/geist-pixel/GeistPixel-Square.woff2" crossorigin />
+  <link rel="preload" as="font" type="font/woff2" href="https://cdn.jsdelivr.net/npm/geist@1.10.0/dist/fonts/geist-sans/Geist-Variable.woff2" crossorigin />
   <link rel="preload" as="image" href="screenshot.png" />
   <style>
     @font-face {
@@ -302,12 +336,6 @@
       clearTimeout(copied);
       copied = setTimeout(() => ($("copy").textContent = "Copy install command"), 2600);
     });
-
-    const icon = document.createElement("link");
-    icon.rel = "icon";
-    icon.href = "data:image/svg+xml," + encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -35 540 540"><rect x="-30" y="-35" width="540" height="540" fill="#080706"/><path fill="#fff" fill-rule="evenodd" d="${LOGO}"/></svg>`);
-    document.head.append(icon);
 
     /* ---- The dragon and its fire: one pixel of the canvas is one dot ---- */
     const VERTEX = "attribute vec2 at; void main() { gl_Position = vec4(at, 0., 1.); }";

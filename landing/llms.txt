@@ -1,0 +1,18 @@
+# Drakon
+
+> Drakon is a free, open-source (MIT) coding agent for the terminal, written in Rust and shipped as one binary. You bring the model: a ChatGPT plan, an OpenAI or Anthropic API key, Google Cloud (Vertex AI), or any OpenAI-compatible service, including local servers.
+
+- Install on Linux, macOS, or Windows through WSL2: `curl -fsSL https://raw.githubusercontent.com/kunalkcube/drakon/main/install.sh | sh`
+- Start: `drakon login`, then `drakon`. For one task without the interface: `drakon -p "Explain this repository"`.
+- Editors connect over the Agent Client Protocol with `drakon acp`. Drakon is also an MCP client.
+- Drakon has no account of its own. Sessions, settings and keys stay in `~/.drakon`; prompts go only to the model service you choose.
+- `/undo` takes back the files a turn changed and leaves your own edits alone.
+- Drakon runs the model's commands with your permissions and has no sandbox. Use a container or VM for code you do not trust.
+- There is no native Windows build.
+- Drakon began as a Rust port of Microsoft's FreeHand (MIT). It is independent, and not affiliated with or endorsed by Microsoft.
+
+## Links
+
+- [Source code and documentation](https://github.com/kunalkcube/drakon)
+- [Downloads](https://github.com/kunalkcube/drakon/releases/latest)
+- [Changelog](https://github.com/kunalkcube/drakon/blob/main/CHANGELOG.md)
