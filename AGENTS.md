@@ -13,7 +13,7 @@ Workspace DAG (one-way; never point an edge upward):
 - `drakon-acp` → `drakon-core`, `drakon-runtime`, `drakon-mcp`, `drakon-control`
 - `drakon-cli` → workspace crates (`default = ["tui", "acp"]`, feature-gated)
 
-Assets live in `assets/` (`prompt.md`, `sign-in.html`, `model-metadata.json`, `brand/` logos, `screenshot.png` for the README). `landing/` holds everything its page needs, because that folder is published on its own.
+Assets live in `assets/` (`prompt.md`, `sign-in.html`, `model-metadata.json`, `brand/` logos, `screenshot.png` and `benchmark-*.svg` for the README). `landing/` holds everything its page needs, because that folder is published on its own.
 
 ## Platforms & Release Surface
 

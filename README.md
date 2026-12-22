@@ -91,6 +91,61 @@ drakon doctor                       # offline environment self-check
 Drakon runs the model's commands with your permissions and has no sandbox. Use a container or VM for code
 you do not trust.
 
+## Benchmark
+
+Drakon has the same design as [FreeHand](https://github.com/microsoft/FreeHand), so this test compares the two programs
+with everything else equal: the same five coding tasks, the same model (GPT-6.3 Astra at high effort), started at the
+same moment. Both solved every task in all three rounds.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-memory-dark.svg">
+    <img src="assets/benchmark-memory-light.svg" alt="Bar chart of peak memory. The whole program: Drakon 15 MB, FreeHand 49 MB. All numbers are in the table below." width="400">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-time-dark.svg">
+    <img src="assets/benchmark-time-light.svg" alt="Bar chart of the time per task. Drakon and FreeHand are close in all five. All numbers are in the table below." width="400">
+  </picture>
+</p>
+
+Drakon needs about a third of the memory. The times are close enough to call a tie.
+
+How this design compares with Codex, Claude Code, OpenCode and Pi is measured in the
+[FreeHand paper](https://arxiv.org/abs/2612.02442). Those are FreeHand's results, not Drakon's.
+
+<details>
+<summary>All numbers, and how they were measured</summary>
+
+| | Drakon | FreeHand 0.1.6 |
+|---|---:|---:|
+| Runs with full marks | 15 of 15 | 15 of 15 |
+| **Peak memory** | | |
+| Its own data | **2.4 MB** | 33 MB |
+| The whole program | **15 MB** | 49 MB |
+| With the commands it ran | **25 MB** | 59 MB |
+| **Time** (fastest to slowest) | | |
+| Fix bugs in a Python package | 81 s (60 to 366) | 89 s (56 to 256) |
+| Add features to a Node.js app | 127 s (110 to 130) | 125 s (122 to 136) |
+| Refactor a Python package | 22 s (22 to 23) | 24 s (24 to 26) |
+| Find the cause of an outage in logs | 28 s (23 to 34) | 30 s (26 to 35) |
+| Build a program from its description | 129 s (128 to 189) | 146 s (129 to 174) |
+| **All 15 runs together** | | |
+| Tokens read / written | 272K / 41K | 283K / 40K |
+| CPU time, with the commands | 25 s | 31 s |
+
+- Measured on 22 December 2026 with Drakon from the main branch, on a laptop (Intel Core i5-12450H, 16 GB, Linux), two
+  tasks at a time. Both agents started with empty settings and used a ChatGPT plan.
+- Checks the agents could not see gave up to 67 points per round.
+- Times and memory are medians. Time includes waiting for the model.
+- The connection to the model dropped four times for Drakon and twice for FreeHand. Both tried again, and those runs are
+  included; the slowest bug-fixing run of each is one of them.
+- "The whole program" is its resident memory, as `ps` shows it, and "its own data" is the private part of that. Both leave
+  out the Node.js task, where Drakon's own process was not recorded.
+
+Five tasks and three runs each are a small test. Other tasks and models will differ.
+
+</details>
+
 ## Terminal footer and turn statistics
 
 Use `/footer` and `/stats` to pick a display mode, or type the mode directly. Both choices persist in

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 410 278" width="410" height="278" role="img" aria-label="Time per task, in seconds. Fix bugs: Drakon 81 s, FreeHand 89 s; Add features: Drakon 127 s, FreeHand 125 s; Refactor: Drakon 22 s, FreeHand 24 s; Find an outage: Drakon 28 s, FreeHand 30 s; Build a program: Drakon 129 s, FreeHand 146 s" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="12">
+<text x="0" y="18" font-size="15" font-weight="600" fill="#191919">Time per task, in seconds</text><text x="0" y="37" fill="#666666">Median of 3 runs; shorter is better</text>
+<rect x="122" y="52" width="10" height="10" rx="2" fill="#f47230"/><text x="137" y="61" fill="#191919" font-weight="600">Drakon</text><rect x="194" y="52" width="10" height="10" rx="2" fill="#b4b4b4"/><text x="209" y="61" fill="#666666">FreeHand</text>
+<text x="114" y="100.0" text-anchor="end" fill="#191919">Fix bugs</text>
+<path d="M122 82.0h134.3q4 0 4 4v5q0 4 -4 4h-134.3z" fill="#f47230"/><text x="266.3" y="92.5" fill="#191919" font-weight="600">81</text>
+<path d="M122 97.0h148.1q4 0 4 4v5q0 4 -4 4h-148.1z" fill="#b4b4b4"/><text x="280.1" y="107.5" fill="#666666">89</text>
+<text x="114" y="140.0" text-anchor="end" fill="#191919">Add features</text>
+<path d="M122 122.0h212.4q4 0 4 4v5q0 4 -4 4h-212.4z" fill="#f47230"/><text x="344.4" y="132.5" fill="#191919" font-weight="600">127</text>
+<path d="M122 137.0h208.4q4 0 4 4v5q0 4 -4 4h-208.4z" fill="#b4b4b4"/><text x="340.4" y="147.5" fill="#666666">125</text>
+<text x="114" y="180.0" text-anchor="end" fill="#191919">Refactor</text>
+<path d="M122 162.0h33.6q4 0 4 4v5q0 4 -4 4h-33.6z" fill="#f47230"/><text x="165.6" y="172.5" fill="#191919" font-weight="600">22</text>
+<path d="M122 177.0h37.0q4 0 4 4v5q0 4 -4 4h-37.0z" fill="#b4b4b4"/><text x="169.0" y="187.5" fill="#666666">24</text>
+<text x="114" y="220.0" text-anchor="end" fill="#191919">Find an outage</text>
+<path d="M122 202.0h44.0q4 0 4 4v5q0 4 -4 4h-44.0z" fill="#f47230"/><text x="176.0" y="212.5" fill="#191919" font-weight="600">28</text>
+<path d="M122 217.0h46.5q4 0 4 4v5q0 4 -4 4h-46.5z" fill="#b4b4b4"/><text x="178.5" y="227.5" fill="#666666">30</text>
+<text x="114" y="260.0" text-anchor="end" fill="#191919">Build a program</text>
+<path d="M122 242.0h215.8q4 0 4 4v5q0 4 -4 4h-215.8z" fill="#f47230"/><text x="347.8" y="252.5" fill="#191919" font-weight="600">129</text>
+<path d="M122 257.0h244.0q4 0 4 4v5q0 4 -4 4h-244.0z" fill="#b4b4b4"/><text x="376.0" y="267.5" fill="#666666">146</text>
+<path d="M121.5 76V272" stroke="#d4d4d4"/></svg>
