@@ -116,10 +116,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check-version.outputs.version }}
+        # The text is this version's section of CHANGELOG.md.
         run: |
+          awk -v head="## [${VERSION}]" 'index($0, "## [") == 1 || /^\[.*\]: / { on = index($0, head) == 1; next } on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section for ${VERSION}"; exit 1; }
           gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
             --verify-tag \
             --title "Drakon ${TAG}" \
-            --generate-notes
+            --notes-file notes.md

@@ -13,12 +13,12 @@ Workspace DAG (one-way; never point an edge upward):
 - `drakon-acp` → `drakon-core`, `drakon-runtime`, `drakon-mcp`, `drakon-control`
 - `drakon-cli` → workspace crates (`default = ["tui", "acp"]`, feature-gated)
 
-Assets live in `assets/` (`prompt.md`, `sign-in.html`, `model-metadata.json`, `brand/` logos, `screenshot.png` for the README). The landing page's picture is `landing/screenshot.png`, because that folder is published on its own.
+Assets live in `assets/` (`prompt.md`, `sign-in.html`, `model-metadata.json`, `brand/` logos, `screenshot.png` for the README). `landing/` holds everything its page needs, because that folder is published on its own.
 
 ## Platforms & Release Surface
 
 - **Platforms**: Linux and macOS natively; Windows through WSL2 only (`nix` and Unix sockets are hard dependencies, so there is no native build). Keep WSL working: `wslpath` translation of pasted Windows image paths (`drakon-core/src/inputs.rs`) and case-insensitive `/mnt/c` folders in snapshots.
-- **Install surface**: `install.sh`, the README's Install section and `landing/index.html` all rely on the release archive names in `.github/workflows/release.yml` (`drakon-<target>.tar.gz` plus `SHA256SUMS`) and on the raw-GitHub URL of `install.sh`; change them together. `drakon update` (`drakon-cli/src/update.rs`) runs the `install.sh` it was built with, so every release must stay installable by the scripts of older ones. Test `install.sh` with `dash` against a local release through `DRAKON_DOWNLOAD_BASE`. `landing/` is a static page outside CI; its version label moves with each release.
+- **Install surface**: `install.sh`, the README's Install section and `landing/index.html` all rely on the release archive names in `.github/workflows/release.yml` (`drakon-<target>.tar.gz` plus `SHA256SUMS`) and on the raw-GitHub URL of `install.sh`; change them together. `drakon update` (`drakon-cli/src/update.rs`) runs the `install.sh` it was built with, so every release must stay installable by the scripts of older ones. Test `install.sh` with `dash` against a local release through `DRAKON_DOWNLOAD_BASE`. `landing/` is a static page outside CI; `.github/workflows/pages.yml` puts it on GitHub Pages when it changes on `main`.
 - **Sign-in page** (`assets/sign-in.html`): served under the CSP built in `Page::response` (`drakon-runtime/src/auth.rs`): one inline `<script>` allowed by its hash, inline styles, `data:` images, system fonts, nothing fetched. Keep `<h1>{{title}}</h1>` and `history.replaceState` (it clears the one-time code); `tests/auth_flow.rs` checks them.
 
 ## Build & Verify

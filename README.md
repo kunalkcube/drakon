@@ -83,8 +83,8 @@ drakon doctor                       # offline environment self-check
   Anthropic Messages; sign-in with a ChatGPT plan, API keys, or Google Cloud for Vertex AI.
 - **A bash-only tool surface.** The model works through the shell, plus MCP servers you
   configure; nothing is injected as a hidden tool.
-- **Per-turn undo.** Every working folder gets a private shadow git repository; a turn's
-  changes can be inspected and rewound.
+- **Per-turn undo.** `/diff` shows what a turn changed, and `/undo` or rewind takes it back without touching your own
+  edits. It uses a private Git repository for each folder, never your project's.
 - **Three front ends over one engine.** Interactive TUI, headless `-p`/`--json`, and ACP for
   editors, all sharing sessions under `~/.drakon`.
 
@@ -99,8 +99,9 @@ Use `/footer` and `/stats` to pick a display mode, or type the mode directly. Bo
 - `/footer detailed` (default) shows the folder, Git branch and tracked changes since HEAD, connection,
   model and effort. The second row shows session input (↑), output (↓), cache reads (R), cache writes
   (W), cache hit rate (CH), and the last context usage and capacity (`CTX 8.2%/1.0M`).
-  Git refreshes after tools or file changes, not every text reply. Use Ctrl+L after outside edits. `/footer compact` keeps the original single row; `/footer minimal`
-  keeps the model and context percentage. The setting is `footer_style`.
+  Git refreshes after tools or file changes, not every text reply; press Ctrl+L after outside edits.
+  `/footer compact` is a single row, and `/footer minimal` shows only the model and context percentage. The setting is
+  `footer_style`.
 - `/stats compact` (default) shows elapsed time, total tokens and speed for each completed turn.
   Press Ctrl+O to expand the receipts and tool output. `/stats detailed` keeps the breakdown open;
   `/stats off` hides receipts without hiding errors. The setting is `turn_stats`.

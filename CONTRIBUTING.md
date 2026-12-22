@@ -56,9 +56,9 @@ trust boundaries. Read it before changing anything in `drakon-runtime` or `drako
 
 ## Releasing (maintainers)
 
-1. Update `version` in the root `Cargo.toml` and run `cargo check` so `Cargo.lock` follows. Update the version
-   label in `landing/index.html` to match.
-2. In `CHANGELOG.md`, rename `Unreleased` to the new version with today's date.
+1. Update `version` in the root `Cargo.toml` and run `cargo check` so `Cargo.lock` follows.
+2. In `CHANGELOG.md`, move what is under `Unreleased` to a new `## [x.y.z] - date` section, and add its link at the end.
+   That section becomes the text of the GitHub release.
 3. Merge that to `main`, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 4. The release workflow checks the tag against `Cargo.toml`, builds Linux and macOS binaries, and opens a
    draft GitHub Release with checksums. Review the draft and publish it.
