@@ -6,6 +6,8 @@ All notable changes to Drakon are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 - Claude models on your own Claude plan: `drakon login claude`, or Claude Agent in `/login`. Requests go through the
   `claude` program you installed and signed in to. Drakon does not see the sign-in, turns off the program's own tools,
   and runs the commands and keeps the transcript itself.
@@ -27,5 +29,6 @@ First public release.
 - `install.sh` and `drakon update` check a release's SHA-256 before installing it. The terminal UI says when a newer
   release is out; `drakon config set update_check false` turns that off.
 
-[Unreleased]: https://github.com/kunalkcube/drakon/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kunalkcube/drakon/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kunalkcube/drakon/releases/tag/v0.2.0
 [0.1.0]: https://github.com/kunalkcube/drakon/releases/tag/v0.1.0

@@ -513,7 +513,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-acp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "drakon-control",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "clap",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-control"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "drakon-core",
  "drakon-runtime",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "drakon-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
