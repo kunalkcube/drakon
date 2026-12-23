@@ -100,6 +100,8 @@ pub mod picker {
             if p.problem.is_some() || refused {
                 let label = if on_plan(&p.config) {
                     "Sign in again…"
+                } else if on_claude_plan(&p.config) {
+                    "Check again…"
                 } else {
                     "Enter a key…"
                 };
@@ -137,6 +139,21 @@ pub mod picker {
             .action('r', "refresh")
             .keys("ctrl+r refresh")
     }
+}
+
+/// What `drakon login` and `/login` call the person's Claude plan.
+pub const CLAUDE: &str = "claude";
+
+/// The saved provider of the person's Claude plan, saved now when there was none.
+pub fn claude_provider() -> Result<String, String> {
+    if let Some(found) = providers().into_iter().find(|p| on_claude_plan(&p.config)) {
+        return Ok(found.id);
+    }
+    let config = json!({"provider": "claude-agent", "auth": "none"});
+    let label = connections::label(config.as_object().expect("an object"));
+    let id = save(None, &label, config, None, false)?;
+    settle(&id);
+    Ok(id)
 }
 
 /// The saved provider the ChatGPT sign-in signs, saved now when there was none.
@@ -314,7 +331,13 @@ pub mod flow {
             found.into_iter().map(|(id, spec)| (id, spec.label, how)).collect()
         };
         vec![
-            ("Sign in", vec![("chatgpt", "ChatGPT", "use your plan")]),
+            (
+                "Sign in",
+                vec![
+                    ("chatgpt", "ChatGPT", "use your plan"),
+                    (CLAUDE, "Claude Agent", "use your Claude plan"),
+                ],
+            ),
             (
                 "Your own server",
                 vec![
@@ -331,6 +354,7 @@ pub mod flow {
     fn connected(service: &str, label: &str, saved: &[Provider]) -> Option<Provider> {
         let is = |p: &&Provider| match service {
             "chatgpt" => on_plan(&p.config),
+            CLAUDE => on_claude_plan(&p.config),
             "custom" => false,
             "ollama" | "lmstudio" => text(&p.config, "api_base") == local_address(service),
             _ => !on_plan(&p.config) && connections::label(&p.config) == label,
@@ -422,6 +446,7 @@ pub mod flow {
                 }
                 "ollama" => return Ok(Self::new(service, "Ollama", vec![])),
                 "lmstudio" => return Ok(Self::new(service, "LM Studio", vec![])),
+                CLAUDE => return Ok(Self::new(service, "Claude Agent", vec![])),
                 _ => {}
             }
             let spec = session::service(service).ok_or_else(|| format!("No service is called {service}."))?;
@@ -599,6 +624,10 @@ pub mod flow {
                     config.insert("api_base".into(), json!(local_address(&self.service)));
                     "none"
                 }
+                CLAUDE => {
+                    config.insert("provider".into(), json!("claude-agent"));
+                    "none"
+                }
                 service => {
                     let kind = session::service(service).map_or(ProviderKind::Chat, |spec| spec.provider);
                     config.insert("provider".into(), json!(kind.as_str()));
@@ -646,6 +675,19 @@ pub mod flow {
 
         /// It did not work: what to ask again, or (None) what to say about it.
         pub fn failed(&mut self, trouble: &Trouble) -> Result<Next, String> {
+            if self.service == CLAUDE {
+                use drakon_runtime::providers_claude::{missing, LOGIN};
+                return Err(match trouble {
+                    Trouble::NotInstalled => missing(),
+                    Trouble::SignIn => format!(
+                        "The claude program is not signed in to a Claude plan. Put a ! in front to run it here: \
+                         !{LOGIN}. Then /login again."
+                    ),
+                    _ => {
+                        "The claude program did not answer, so nothing was saved. Run `claude` once to see why.".into()
+                    }
+                });
+            }
             let label = &self.label;
             let cfg = self.config(&self.address);
             let env = providers::key_env(&cfg, providers::of_config(&cfg));

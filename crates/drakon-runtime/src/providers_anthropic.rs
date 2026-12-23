@@ -332,7 +332,7 @@ impl Anthropic {
 
     /// A finished Messages reply in the shape the agent reads from every provider. Passed on raw, its cached tokens
     /// would go uncounted, a refusal or a cut-off answer unnoticed, and a summary would never count as completed.
-    fn normalized(message: &Value) -> Value {
+    pub(crate) fn normalized(message: &Value) -> Value {
         let given = |key: &str| message.get(key).filter(|v| truthy(v)).cloned();
         let stop = message.get("stop_reason").and_then(Value::as_str).unwrap_or("");
         let refused = stop == "refusal";
@@ -833,7 +833,7 @@ impl Provider for Anthropic {
 
 /// A streamed Messages reply, put together event by event so that no event has to be kept.
 #[derive(Default)]
-struct MessageStream {
+pub(crate) struct MessageStream {
     message: Map<String, Value>,
     usage: Map<String, Value>,
     blocks: BTreeMap<usize, Map<String, Value>>,
@@ -844,7 +844,7 @@ struct MessageStream {
 }
 
 impl MessageStream {
-    fn push(&mut self, kind: &str, d: &Value) {
+    pub(crate) fn push(&mut self, kind: &str, d: &Value) {
         if self.failure.is_some() || !d.is_object() {
             return;
         }
@@ -976,7 +976,7 @@ impl MessageStream {
     }
 
     /// The final message object, once the stream is over.
-    fn finish(mut self) -> Result<Value, ProviderError> {
+    pub(crate) fn finish(mut self) -> Result<Value, ProviderError> {
         if let Some(failure) = self.failure {
             return Err(failure);
         }
@@ -1008,7 +1008,12 @@ fn append_str(entry: &mut Map<String, Value>, key: &str, piece: &str) {
     }
 }
 
-fn emit_anthropic_live_event(agent: &dyn AgentHost, kind: &str, d: &Value, kinds: &mut BTreeMap<usize, String>) {
+pub(crate) fn emit_anthropic_live_event(
+    agent: &dyn AgentHost,
+    kind: &str,
+    d: &Value,
+    kinds: &mut BTreeMap<usize, String>,
+) {
     match kind {
         "content_block_start" => {
             if let Some(slot) = d

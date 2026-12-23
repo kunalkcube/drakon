@@ -125,7 +125,7 @@ pub(crate) fn bash_parts(result: &str) -> (String, bool, String) {
 
 /// A partial assistant transcript item written before a turn was interrupted, in the provider's format.
 pub(crate) fn said_item(provider: &str, text: &str) -> Option<Value> {
-    match provider {
+    match drakon_runtime::providers::format_of(provider) {
         "openai-responses" => Some(json!({
             "type": "message",
             "role": "assistant",

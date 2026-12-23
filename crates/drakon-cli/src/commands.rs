@@ -116,9 +116,12 @@ pub async fn cmd_login(args: LoginArgs) -> i32 {
     if let Some((label, provider, name)) = keys::key_target(&args.service, args.key_env.as_deref()) {
         return login_key(&args, &label, provider, &name);
     }
+    if args.service == connect::CLAUDE {
+        return login_claude(args.default).await;
+    }
     if !is_chatgpt_oauth_service(&args.service) {
         eprintln!(
-            "Unknown service {:?}. Use chatgpt or a supported provider name (or pass --key-env NAME).",
+            "Unknown service {:?}. Use chatgpt, claude or a supported provider name (or pass --key-env NAME).",
             args.service
         );
         return 2;
@@ -178,6 +181,12 @@ pub async fn cmd_login(args: LoginArgs) -> i32 {
         }
         Ok(id)
     });
+    say_connected(connected, "drakon login --default");
+    0
+}
+
+/// Say what new sessions use after a sign-in, and how (`command`) to make it this one.
+fn say_connected(connected: Result<String, String>, command: &str) {
     match connected {
         Ok(id)
             if session::load_settings()
@@ -188,11 +197,32 @@ pub async fn cmd_login(args: LoginArgs) -> i32 {
             println!("New sessions use it; /model in Drakon chooses among its models.");
         }
         Ok(_) => {
-            println!("Choose one of its models with /model in Drakon. `drakon login --default` makes it the default.")
+            println!("Choose one of its models with /model in Drakon. `{command}` makes it the default.")
         }
         Err(err) => eprintln!("Could not connect it: {err}"),
     }
-    0
+}
+
+/// `drakon login claude`: use the plan the `claude` program is signed in to. The sign-in itself stays the program's.
+async fn login_claude(default: bool) -> i32 {
+    let plan = match drakon_core::connected::claude_plan().await {
+        Ok(plan) => plan,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    println!("The claude program is signed in: {}.", plan.name);
+    println!("Drakon's requests go through it and count toward that plan's limits.");
+    let connected = connect::claude_provider().and_then(|id| {
+        if default {
+            activate_connection(&id)?;
+        }
+        Ok(id)
+    });
+    let failed = connected.is_err();
+    say_connected(connected, "drakon login claude --default");
+    i32::from(failed)
 }
 
 /// Use a connection for new sessions.
@@ -346,6 +376,13 @@ pub async fn cmd_logout(args: LogoutArgs) -> i32 {
                 return 1;
             }
         }
+        return 0;
+    }
+    if args.service == connect::CLAUDE {
+        println!(
+            "Drakon has no Claude sign-in of its own. `claude auth logout` signs the claude program out; `drakon \
+             connections` lists what Drakon uses."
+        );
         return 0;
     }
     if !is_chatgpt_oauth_service(&args.service) {
@@ -591,13 +628,16 @@ pub async fn cmd_models(args: ModelsArgs) -> i32 {
         cfg
     };
     let env = providers::key_env(&key_env_cfg, prov).unwrap_or_default();
-    if base.is_empty() {
+    let through_program = kind == ProviderKind::ClaudeAgent;
+    if base.is_empty() && !through_program {
         eprintln!("This provider has no address of its own: set \"api_base\" in config.json.");
         return 1;
     }
     let same_default_base = base.trim_end_matches('/') == prov.api_base.trim_end_matches('/');
     let use_plan_oauth = gw.is_none() && same_default_base && connections::plan_signs(&key_env_cfg);
-    let result: Result<Vec<(String, String)>, String> = if use_plan_oauth {
+    let result: Result<Vec<(String, String)>, String> = if through_program {
+        refresh_models_cache("", "", kind, Duration::ZERO).await
+    } else if use_plan_oauth {
         let store = AuthStore::default();
         match store.access_token(false, Duration::from_secs(60)).await {
             Ok(token) => refresh_models_cache(&token, &base, kind, Duration::from_secs(60)).await,

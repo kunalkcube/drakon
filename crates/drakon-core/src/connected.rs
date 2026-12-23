@@ -9,6 +9,7 @@ use std::time::Duration;
 use drakon_runtime::agent::Agent;
 use drakon_runtime::auth::{AuthStore, RefreshError, REFRESH_MARGIN_S};
 use drakon_runtime::providers::ReqwestTransport;
+use drakon_runtime::providers_claude::{self, Plan, PlanError};
 use serde_json::{json, Map, Value};
 
 use crate::auth::{AuthSnapshot, Store};
@@ -66,6 +67,8 @@ pub enum Trouble {
     Status(u16),
     /// The selected key is malformed; it was not sent.
     InvalidKey,
+    /// The program that has the sign-in is not installed.
+    NotInstalled,
 }
 
 impl Trouble {
@@ -96,6 +99,7 @@ impl std::fmt::Display for Trouble {
             Self::Offline => f.write_str("offline"),
             Self::Status(status) => write!(f, "answered HTTP {status}"),
             Self::InvalidKey => f.write_str("the key has unexpected characters"),
+            Self::NotInstalled => f.write_str("not installed"),
         }
     }
 }
@@ -103,6 +107,11 @@ impl std::fmt::Display for Trouble {
 /// A setting that is a text; "" when it is not there.
 pub fn text<'a>(config: &'a Map<String, Value>, key: &str) -> &'a str {
     config.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Whether a config's requests go through the person's `claude` program, on their Claude plan.
+pub fn on_claude_plan(config: &Map<String, Value>) -> bool {
+    providers::of_config(config).kind == ProviderKind::ClaudeAgent
 }
 
 /// The host (and port) of a service's address.
@@ -140,6 +149,8 @@ fn described_with(name: &str, config: &Map<String, Value>, auth: &AuthSnapshot) 
     let plan = on_plan_with(config, auth);
     let (own, note) = if plan {
         ("ChatGPT".to_string(), "your plan".to_string())
+    } else if on_claude_plan(config) {
+        (connections::label(config), "your plan".into())
     } else if text(config, "auth") == "google" {
         ("Google Cloud".into(), "your project".into())
     } else {
@@ -157,6 +168,9 @@ fn described_with(name: &str, config: &Map<String, Value>, auth: &AuthSnapshot) 
 
 fn problem_with(config: &Map<String, Value>, auth: &AuthSnapshot) -> Option<&'static str> {
     credentials_problem_with(config, auth)?;
+    if on_claude_plan(config) {
+        return Some("not installed");
+    }
     let signed = on_plan_with(config, auth) || text(config, "auth") == "google";
     Some(if signed { "signed out" } else { "no API key" })
 }
@@ -289,6 +303,14 @@ pub async fn discover(cfg: &Map<String, Value>, key: Option<&str>) -> Result<Vec
         .filter(|gw| !text(gw, "api_base").is_empty());
     let provider = providers::of_config(cfg);
     let mut kind = provider.kind;
+    if kind == ProviderKind::ClaudeAgent {
+        let plan = claude_plan().await.map_err(|err| match err {
+            PlanError::Missing => Trouble::NotInstalled,
+            PlanError::SignedOut(_) => Trouble::SignIn,
+            PlanError::Failed(_) => Trouble::Offline,
+        })?;
+        return nonempty(plan.models.into_iter().map(|m| m.id).collect());
+    }
     if text(cfg, "auth") == "google" {
         return Err(Trouble::Unlisted);
     }
@@ -356,6 +378,22 @@ pub async fn discover(cfg: &Map<String, Value>, key: Option<&str>) -> Result<Vec
         }
     };
     nonempty(found.into_iter().map(|(slug, _)| slug).collect())
+}
+
+/// Who the `claude` program is signed in as and what the plan offers, keeping what it says of each model in
+/// models.json.
+pub async fn claude_plan() -> Result<Plan, PlanError> {
+    let plan = providers_claude::plan(None).await?;
+    let mut updates: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    for model in &plan.models {
+        let named = Map::from_iter([("display_name".to_string(), json!(model.name))]);
+        updates.insert(model.id.clone(), named);
+    }
+    if !updates.is_empty() {
+        // Only names for the list; without them it shows the IDs.
+        let _ = run_blocking(move || save_models_cache(&updates, None)).await;
+    }
+    Ok(plan)
 }
 
 fn nonempty(models: Vec<String>) -> Result<Vec<String>, Trouble> {
@@ -545,6 +583,12 @@ fn credentials_problem_with(cfg: &Map<String, Value>, auth: &AuthSnapshot) -> Op
         .filter(|s| !s.is_empty())
         .unwrap_or("openai-responses");
     let parsed = ProviderKind::parse(name).unwrap_or(ProviderKind::Responses);
+    if parsed == ProviderKind::ClaudeAgent {
+        // Whether it is signed in is only known by asking it, which the first request does.
+        return providers_claude::find_program()
+            .is_none()
+            .then(providers_claude::missing);
+    }
     let provider = providers::get(parsed);
     let mode = cfg
         .get("auth")
@@ -580,7 +624,7 @@ fn credentials_problem_with(cfg: &Map<String, Value>, auth: &AuthSnapshot) -> Op
     if name == "anthropic" {
         return Some(format!(
             "No Anthropic API key. Save one with `drakon login anthropic`, or set {env_name}.\n\
-             (Claude subscriptions cannot be used; Claude models need an API key.)"
+             To use a Claude plan instead, run `drakon login claude`."
         ));
     }
     if mode == "chatgpt" {
@@ -590,7 +634,8 @@ fn credentials_problem_with(cfg: &Map<String, Value>, auth: &AuthSnapshot) -> Op
         "Not signed in. One of these sets Drakon up:\n  \
          drakon login             sign in with ChatGPT (uses your Plus or Pro plan)\n  \
          drakon login openai      save an OpenAI API key (or set {env_name})\n  \
-         drakon login anthropic   save an Anthropic API key and use Claude models"
+         drakon login anthropic   save an Anthropic API key and use Claude models\n  \
+         drakon login claude      use your Claude plan through the claude program"
     ))
 }
 
@@ -651,6 +696,10 @@ pub async fn refresh_models_cache(
     provider: ProviderKind,
     timeout: Duration,
 ) -> Result<Vec<(String, String)>, String> {
+    if provider == ProviderKind::ClaudeAgent {
+        let plan = claude_plan().await.map_err(|err| err.to_string())?;
+        return Ok(plan.models.into_iter().map(|m| (m.id, m.name)).collect());
+    }
     let mut updates: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     let mut out = Vec::new();
     if provider == ProviderKind::Anthropic {

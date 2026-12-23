@@ -1141,6 +1141,9 @@ pub mod interactive {
             if connect::on_plan(&provider.config) {
                 return self.sign_in(false);
             }
+            if connect::on_claude_plan(&provider.config) {
+                return self.connect_to(connect::CLAUDE);
+            }
             match Connecting::again(provider) {
                 Ok(flow) => {
                     let next = flow.next();
@@ -1392,6 +1395,8 @@ pub mod interactive {
             let name = &provider.name;
             let what = if connect::on_plan(&provider.config) {
                 "Signs this computer out of your ChatGPT account.".to_string()
+            } else if connect::on_claude_plan(&provider.config) {
+                "The claude program stays signed in.".to_string()
             } else {
                 let of = drakon_core::providers::of_config(&provider.config);
                 let env = drakon_core::providers::key_env(&provider.config, of).unwrap_or_default();

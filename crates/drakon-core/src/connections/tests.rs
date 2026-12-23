@@ -256,6 +256,14 @@ fn a_connection_is_validated_before_it_is_saved() {
             json!({"provider": "openai-responses", "auth": "chatgpt", "api_base": "https://x.example.com/v1"}),
             "ChatGPT sign-in requires the official OpenAI Responses endpoint.",
         ),
+        (
+            json!({"provider": "claude-agent", "auth": "api_key"}),
+            "A Claude plan is signed in to with `claude auth login`; it takes no other sign-in.",
+        ),
+        (
+            json!({"provider": "claude-agent", "auth": "none", "api_base": "https://x.example.com/v1"}),
+            "A Claude plan is reached through the claude program; it takes no address, key or extra request fields.",
+        ),
         (json!({"unknown-advanced": "x"}), "Unknown connection setting."),
         (json!({"context_window": 0}), "Invalid context_window token limit."),
     ];
@@ -750,8 +758,8 @@ fn the_overview_lists_items_and_presets() {
         assert_eq!(page["items"][0]["default_model"], DEFAULT_MODEL);
         let presets = page["presets"].as_array().unwrap();
         assert_eq!(presets[0]["id"], "custom");
-        assert_eq!(presets[3]["id"], "lmstudio");
-        assert_eq!(presets[4]["id"], "openai");
+        assert_eq!(presets[4]["id"], "lmstudio");
+        assert_eq!(presets[5]["id"], "openai");
         // The Azure presets are marked as deployments; Vertex carries the sign-in problem.
         let azure = presets.iter().find(|p| p["id"] == "azure").unwrap();
         assert_eq!(azure["deployment"], true);

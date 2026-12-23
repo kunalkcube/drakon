@@ -2243,6 +2243,7 @@ async fn connecting_a_server_asks_again_until_it_works_and_saves_only_then() {
 #[tokio::test(flavor = "multi_thread")]
 async fn login_offers_what_can_be_connected_and_an_openai_key_is_not_the_plan() {
     use crate::connect::flow::{self, Connecting, Next};
+    use crate::connect::Trouble;
 
     let _guard = env_lock().await;
     let home = TempHome::new("loginoffers");
@@ -2265,6 +2266,31 @@ async fn login_offers_what_can_be_connected_and_an_openai_key_is_not_the_plan() 
     assert_eq!(flow::service_named("anthropic"), Some("anthropic"));
     assert_eq!(flow::service_named("ChatGPT"), Some("chatgpt"));
     assert_eq!(flow::service_named("sk-123"), None);
+
+    // A Claude plan needs nothing typed: the claude program is asked, and says itself what is missing.
+    assert_eq!(detail("Claude Agent").as_deref(), Some("use your Claude plan"));
+    assert_eq!(flow::service_named("claude"), Some("claude"));
+    let mut claude = Connecting::to("claude").unwrap();
+    assert!(matches!(claude.next(), Next::Check));
+    let said = |flow: &mut Connecting, trouble| flow.failed(&trouble).err().unwrap();
+    assert!(said(&mut claude, Trouble::SignIn).contains("!claude auth login"));
+    assert!(said(&mut claude, Trouble::NotInstalled).contains("not found"));
+    let config = json!({"provider": "claude-agent", "auth": "none"});
+    let Ok(Next::Connected(id)) = claude.save(config.as_object().unwrap().clone(), &["claude-opus-5-6".into()]) else {
+        panic!("saved")
+    };
+    let cfg = crate::connect::session_config(&id, &home.path, "claude-opus-5-6").unwrap();
+    assert_eq!(cfg["provider"], "claude-agent");
+    assert_eq!(
+        cfg["api_base"].as_str().unwrap_or(""),
+        "",
+        "it has no address of its own"
+    );
+    assert_eq!(
+        crate::connect::claude_provider().unwrap(),
+        id,
+        "one plan is connected once"
+    );
 
     // With a ChatGPT sign-in there, an OpenAI key has to be used for itself.
     let mut openai = Connecting::to("openai").unwrap();

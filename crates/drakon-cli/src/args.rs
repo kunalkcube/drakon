@@ -11,6 +11,9 @@ pub enum ProviderArg {
     Chat,
     #[value(name = "anthropic")]
     Anthropic,
+    /// Claude on your own plan, through the claude program you installed and signed in.
+    #[value(name = "claude-agent")]
+    ClaudeAgent,
 }
 
 impl ProviderArg {
@@ -19,6 +22,7 @@ impl ProviderArg {
             Self::Responses => "openai-responses",
             Self::Chat => "openai-chat",
             Self::Anthropic => "anthropic",
+            Self::ClaudeAgent => "claude-agent",
         }
     }
 }
@@ -188,7 +192,7 @@ pub enum Commands {
 
 #[derive(Debug, Args)]
 pub struct LoginArgs {
-    /// Service name: chatgpt (default), openai, anthropic, or another supported provider.
+    /// Service name: chatgpt (default), claude (your Claude plan), openai, anthropic, or another supported provider.
     #[arg(default_value = "chatgpt")]
     pub service: String,
     /// Save a key under this variable's name instead.

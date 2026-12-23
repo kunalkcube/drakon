@@ -1174,11 +1174,20 @@ pub async fn cmd_check(args: CheckArgs) -> i32 {
                 return 1;
             }
         };
-        println!(
-            "Drakon {} check: {prov_name} at {}",
-            drakon_runtime::VERSION,
-            crate::status::safe_service_address(&base),
-        );
+        if drakon_core::connected::on_claude_plan(&cfg) {
+            println!(
+                "Drakon {} check: {}",
+                drakon_runtime::VERSION,
+                drakon_core::connections::describe(&cfg)
+            );
+            println!("  This sends a few small requests on your Claude plan.");
+        } else {
+            println!(
+                "Drakon {} check: {prov_name} at {}",
+                drakon_runtime::VERSION,
+                crate::status::safe_service_address(&base),
+            );
+        }
         let mut slugs: Vec<String> = Vec::new();
         match fetch_model_list(&prov_name, &key, &base).await {
             Ok(list) => {
@@ -1424,7 +1433,7 @@ async fn call_with_model(token: &str, api_base: &str, model: &str, items: &[Valu
 }
 
 fn tool_outputs(items: &[Value], prov_name: &str) -> Vec<String> {
-    match prov_name {
+    match drakon_runtime::providers::format_of(prov_name) {
         "openai-responses" => items
             .iter()
             .filter(|i| i.get("type").and_then(Value::as_str) == Some("function_call_output"))
@@ -1467,6 +1476,12 @@ pub(crate) fn record_check_event(
 }
 
 async fn fetch_model_list(provider: &str, key: &str, base: &str) -> Result<Vec<String>, String> {
+    if provider == drakon_runtime::providers::CLAUDE_AGENT {
+        let plan = drakon_core::connected::claude_plan().await;
+        return plan
+            .map(|plan| plan.models.into_iter().map(|m| m.id).collect())
+            .map_err(|err| err.to_string());
+    }
     let url = if provider == "anthropic" {
         format!("{}/v1/models", base.trim_end_matches('/'))
     } else {

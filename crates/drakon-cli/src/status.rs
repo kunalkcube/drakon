@@ -131,6 +131,7 @@ pub fn account_text(cfg: &Map<String, Value>, meta: &Map<String, Value>) -> Stri
             },
             if key.is_empty() { "no API key" } else { &key },
         ),
+        ProviderKind::ClaudeAgent => drakon_core::connections::describe(cfg),
         ProviderKind::Anthropic if !key.is_empty() => format!("Anthropic API{via} · {key}"),
         ProviderKind::Anthropic if !unnamed.is_empty() => format!("Anthropic API · {unnamed}"),
         ProviderKind::Anthropic => "Anthropic API · no key: drakon login anthropic".into(),
@@ -238,6 +239,9 @@ pub fn interactive_rows(
 fn credential_names(cfg: &Map<String, Value>, plan: bool) -> Vec<String> {
     let store = drakon_core::auth::Store::new(drakon_core::home::drakon_home());
     let mut found = Vec::new();
+    if drakon_core::connected::on_claude_plan(cfg) {
+        found.push("the claude program's sign-in (in use)".to_string());
+    }
     if let Some(account) = store.active().filter(|a| {
         a.get("refresh_token")
             .and_then(Value::as_str)

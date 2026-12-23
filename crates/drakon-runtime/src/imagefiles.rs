@@ -475,7 +475,7 @@ where
             }
         }
         let mut out = Map::new();
-        if provider == "anthropic" {
+        if crate::providers::format_of(provider) == crate::providers::ANTHROPIC {
             out.insert("type".into(), json!("image"));
             let source = if value.starts_with(PREFIX) {
                 json!({"type": "url", "url": value})

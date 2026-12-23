@@ -70,6 +70,7 @@ cargo build --release -p drakon-cli   # binary at target/release/drakon
 
 ```bash
 drakon login                        # ChatGPT plan, or `drakon login openai` / `anthropic` for an API key
+drakon login claude                 # your Claude plan, through the `claude` program you installed and signed in to
 drakon                              # interactive TUI
 drakon -p "Explain this repository" # headless; add --json for one event per line
 drakon acp                          # ACP v1 over stdio, for editors
@@ -80,7 +81,8 @@ drakon doctor                       # offline environment self-check
 
 - **One agent loop, native provider transports.** OpenAI Responses,
   OpenAI-compatible Chat Completions (OpenRouter, Gemini, DeepSeek, local servers and others), and
-  Anthropic Messages; sign-in with a ChatGPT plan, API keys, or Google Cloud for Vertex AI.
+  Anthropic Messages; sign-in with a ChatGPT plan, API keys, or Google Cloud for Vertex AI. A Claude plan works
+  through your own `claude` program.
 - **A bash-only tool surface.** The model works through the shell, plus MCP servers you
   configure; nothing is injected as a hidden tool.
 - **Per-turn undo.** `/diff` shows what a turn changed, and `/undo` or rewind takes it back without touching your own

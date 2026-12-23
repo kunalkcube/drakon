@@ -395,7 +395,7 @@ pub fn prepare(items: &[Value], keep_tokens: i64) -> Option<Prepared> {
 /// The serialization of an item list for the summary prompt, in Responses shape whatever the provider.
 pub fn serialize(items: &[Value], provider_name: &str) -> String {
     // Conversion is only for the summary prompt. Never round-trip the retained native messages.
-    let converted: Vec<Value> = match provider_name {
+    let converted: Vec<Value> = match crate::providers::format_of(provider_name) {
         "openai-chat" => crate::providers::chat_to_responses(items),
         "anthropic" => crate::providers::to_responses(items),
         _ => items.to_vec(),

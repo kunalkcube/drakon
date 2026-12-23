@@ -12,6 +12,7 @@ pub mod progress;
 pub mod providers;
 pub mod providers_anthropic;
 pub mod providers_chat;
+pub mod providers_claude;
 pub mod providers_responses;
 mod readyshell;
 pub mod shellenv;
@@ -36,6 +37,9 @@ pub enum ProviderKind {
     Chat,
     #[serde(rename = "anthropic")]
     Anthropic,
+    /// Claude on the person's own plan, through their `claude` program.
+    #[serde(rename = "claude-agent")]
+    ClaudeAgent,
 }
 
 impl ProviderKind {
@@ -44,6 +48,7 @@ impl ProviderKind {
             Self::Responses => "openai-responses",
             Self::Chat => "openai-chat",
             Self::Anthropic => "anthropic",
+            Self::ClaudeAgent => "claude-agent",
         }
     }
 
@@ -52,6 +57,7 @@ impl ProviderKind {
             "openai-responses" => Some(Self::Responses),
             "openai-chat" => Some(Self::Chat),
             "anthropic" => Some(Self::Anthropic),
+            "claude-agent" => Some(Self::ClaudeAgent),
             _ => None,
         }
     }

@@ -103,6 +103,9 @@ pub fn label(config: &Map<String, Value>) -> String {
     if truthy(config.get("gateway")) {
         return "Gateway".into();
     }
+    if provider_of(config) == ProviderKind::ClaudeAgent {
+        return "Claude Agent".into();
+    }
     let ident = identity(config);
     let name = ident[0].as_str().unwrap_or("");
     let base = ident[1].as_str().unwrap_or("");
@@ -414,6 +417,7 @@ pub fn overview() -> Result<Value, ConnectionError> {
                                                                                "auth": "api_key"}}),
         json!({"id": "chatgpt", "name": "ChatGPT sign-in", "config": {"provider": "openai-responses",
                                                                       "auth": "chatgpt"}}),
+        json!({"id": "claude", "name": "Claude Agent", "config": {"provider": "claude-agent", "auth": "none"}}),
         json!({"id": "ollama", "name": "Ollama (local)", "config": {"provider": "openai-chat",
                                                                     "api_base": "http://localhost:11434/v1",
                                                                     "auth": "none"}}),
@@ -776,6 +780,21 @@ fn validate_on(config: &Value, plain_http: bool) -> Result<Map<String, Value>, C
         cleaned.get("auth").and_then(Value::as_str) != Some("none") || kind != ProviderKind::Anthropic,
         "Anthropic Messages currently requires an API key; use an API-key connection.",
     )?;
+    if kind == ProviderKind::ClaudeAgent {
+        require(
+            matches!(
+                cleaned.get("auth").and_then(Value::as_str),
+                None | Some("auto" | "none")
+            ),
+            "A Claude plan is signed in to with `claude auth login`; it takes no other sign-in.",
+        )?;
+        require(
+            ["api_base", "api_key_env", "gateway", "request_extra"]
+                .iter()
+                .all(|key| !truthy(cleaned.get(*key))),
+            "A Claude plan is reached through the claude program; it takes no address, key or extra request fields.",
+        )?;
+    }
     if cleaned.get("auth").and_then(Value::as_str) == Some("google") {
         require(
             matches!(kind, ProviderKind::Chat | ProviderKind::Anthropic) && !truthy(cleaned.get("gateway")),
@@ -1297,6 +1316,9 @@ pub fn picker_config(cid: Option<&str>, cwd: &Path) -> Result<Map<String, Value>
 /// A `{provider, api_base, api_key_env, ...}` line for the terminal's connection list.
 pub fn describe(config: &Map<String, Value>) -> String {
     let kind = provider_of(config);
+    if kind == ProviderKind::ClaudeAgent {
+        return format!("{} · your Claude plan", label(config));
+    }
     let provider = providers::get(kind);
     let base = config
         .get("api_base")

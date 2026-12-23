@@ -34,6 +34,16 @@ use std::time::Duration;
 
 pub const RESPONSES: &str = "openai-responses";
 pub const ANTHROPIC: &str = "anthropic";
+pub const CLAUDE_AGENT: &str = "claude-agent";
+
+/// The provider whose transcript format *name* uses.
+pub fn format_of(name: &str) -> &str {
+    if name == CLAUDE_AGENT {
+        ANTHROPIC
+    } else {
+        name
+    }
+}
 pub const CHAT: &str = "openai-chat";
 
 /// The stream reported a failure (`response.failed` or an `error` event) after the HTTP 200.
@@ -689,6 +699,7 @@ pub fn get(kind: ProviderKind) -> Box<dyn Provider> {
         ProviderKind::Responses => Box::new(Responses::default()),
         ProviderKind::Chat => Box::new(Chat::default()),
         ProviderKind::Anthropic => Box::new(Anthropic::default()),
+        ProviderKind::ClaudeAgent => Box::new(ClaudeAgent::default()),
     }
 }
 
@@ -697,7 +708,7 @@ pub fn get_named(name: Option<&str>) -> Result<Box<dyn Provider>, String> {
     let kind = match name {
         None => ProviderKind::Responses,
         Some(name) => ProviderKind::parse(name).ok_or_else(|| {
-            format!("unknown provider {name:?}; choose one of openai-responses, openai-chat, anthropic")
+            format!("unknown provider {name:?}; choose one of openai-responses, openai-chat, anthropic, claude-agent")
         })?,
     };
     Ok(get(kind))
@@ -1155,6 +1166,7 @@ pub fn network_error(err: reqwest::Error) -> ProviderError {
 // The Responses provider and the others continue in their own modules, re-exported here.
 pub use crate::providers_anthropic::Anthropic;
 pub use crate::providers_chat::Chat;
+pub use crate::providers_claude::ClaudeAgent;
 pub use crate::providers_responses::Responses;
 
 // ----------------------------------------------------------------------------------------------------------------- //
@@ -1163,6 +1175,7 @@ pub use crate::providers_responses::Responses;
 pub const FORMAT_NAMES: &[(&str, &str)] = &[
     (RESPONSES, "OpenAI Responses"),
     (ANTHROPIC, "Anthropic Messages"),
+    (CLAUDE_AGENT, "Anthropic Messages"),
     (CHAT, "Chat Completions"),
 ];
 
@@ -1592,8 +1605,15 @@ pub fn chat_to_responses(items: &[Value]) -> Vec<Value> {
 
 /// *items* in the transcript format of *dst*, or None when *src* or *dst* is unknown.
 pub fn convert(items: &[Value], src: &str, dst: &str) -> Option<Vec<Value>> {
+    let moved = src != dst;
+    let (src, dst) = (format_of(src), format_of(dst));
     if src == dst && matches!(src, RESPONSES | ANTHROPIC | CHAT) {
-        return Some(items.to_vec());
+        let mut items = items.to_vec();
+        if moved {
+            // The same format, but another account: thinking is only good where it was made.
+            Anthropic::new().strip_reasoning(&mut items);
+        }
+        return Some(items);
     }
     let to_resp: std::borrow::Cow<'_, [Value]> = match src {
         RESPONSES => std::borrow::Cow::Borrowed(items),
@@ -1668,6 +1688,19 @@ mod format_tests {
                 assert!(convert(&responses, src, dst).is_some(), "{src} -> {dst}");
             }
         }
+        // Claude on a plan has the same transcript as its API, but not the same thinking.
+        let thought = vec![json!({"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "text", "text": "hi"}]})];
+        assert_eq!(convert(&thought, CLAUDE_AGENT, CLAUDE_AGENT).unwrap(), thought);
+        for (src, dst) in [(ANTHROPIC, CLAUDE_AGENT), (CLAUDE_AGENT, ANTHROPIC)] {
+            let moved = convert(&thought, src, dst).unwrap();
+            assert_eq!(
+                moved[0]["content"],
+                json!([{"type": "text", "text": "hi"}]),
+                "{src} -> {dst}"
+            );
+        }
+        assert!(convert(&thought, CLAUDE_AGENT, RESPONSES).is_some());
         assert!(convert(&responses, "gemini", RESPONSES).is_none());
         assert!(convert(&responses, RESPONSES, "gemini").is_none());
     }

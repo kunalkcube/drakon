@@ -32,10 +32,16 @@ const ANTHROPIC: Provider = Provider {
     api_base: "https://api.anthropic.com",
     api_key_env: "ANTHROPIC_API_KEY",
 };
+const CLAUDE_AGENT: Provider = Provider {
+    kind: ProviderKind::ClaudeAgent,
+    // The person's claude program has the address and the sign-in.
+    api_base: "",
+    api_key_env: "",
+};
 
 /// Every provider, in the order the Python dict lists them.
-pub fn providers() -> [Provider; 3] {
-    [RESPONSES, CHAT, ANTHROPIC]
+pub fn providers() -> [Provider; 4] {
+    [RESPONSES, CHAT, ANTHROPIC, CLAUDE_AGENT]
 }
 
 /// One provider by name; an unknown name (or none) is the Responses API, as `providers.get`.
@@ -44,6 +50,7 @@ pub fn get(kind: ProviderKind) -> Provider {
         ProviderKind::Responses => RESPONSES,
         ProviderKind::Chat => CHAT,
         ProviderKind::Anthropic => ANTHROPIC,
+        ProviderKind::ClaudeAgent => CLAUDE_AGENT,
     }
 }
 
@@ -144,7 +151,11 @@ mod tests {
         assert_eq!(get(ProviderKind::Responses), RESPONSES);
         assert_eq!(get(ProviderKind::Chat).api_base, "");
         assert_eq!(get(ProviderKind::Anthropic).api_base, "https://api.anthropic.com");
-        assert_eq!(providers().len(), 3);
+        assert_eq!(providers().len(), 4);
+        // The claude program has the address and the sign-in: there is neither here to ask for or to send.
+        let claude = get(ProviderKind::ClaudeAgent);
+        assert_eq!((claude.api_base, claude.api_key_env), ("", ""));
+        assert_eq!(key_env(&config(json!({"provider": "claude-agent"})), claude), None);
     }
 
     #[test]

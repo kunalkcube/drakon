@@ -1857,6 +1857,12 @@ impl Agent {
                     let local =
                         matches!(&err, ProviderError::Network(_)) && refused_here(&err, self.cfg_str("api_base"));
                     let non_retryable = match &err {
+                        // The claude program retries by itself, and says so; what it reports is final.
+                        ProviderError::Status(_) | ProviderError::Other(_)
+                            if self.provider.name() == providers::CLAUDE_AGENT =>
+                        {
+                            true
+                        }
                         ProviderError::Status(http) => {
                             let model = ModelError::new(http.status, http.body.clone());
                             http.status < 500
@@ -2253,6 +2259,10 @@ impl Agent {
         if !detail.ends_with(['.', '!', '?']) && !ends_sentence {
             detail.push('.');
         }
+        if self.provider.name() == providers::CLAUDE_AGENT && exc.status > 0 {
+            // The claude program's own words say what to do; there is no key or address of Drakon's to check.
+            return format!("Claude could not answer: {detail}");
+        }
         let chatgpt = self.meta.get("auth").and_then(Value::as_str) == Some("chatgpt");
         let env = providers::key_env(&self.cfg, self.provider.as_ref());
         let retried = if exc.retried_s > 0.0 {
@@ -2359,8 +2369,17 @@ impl Agent {
             cfg.insert("api_key_env".into(), Value::Null);
         }
         self.cfg = cfg;
+        self.drop_default_address();
         self.refresh_live_cfg_meta();
         Ok(())
+    }
+
+    /// The default address is OpenAI's; the claude program has its own, and shows as itself.
+    fn drop_default_address(&mut self) {
+        if self.cfg_str("provider") == Some(providers::CLAUDE_AGENT) {
+            self.cfg.insert("api_base".into(), Value::Null);
+            self.cfg.insert("api_key_env".into(), Value::Null);
+        }
     }
 
     /// Queue a harness note for the model (bookkeeping only: no display event of its own).
@@ -4240,7 +4259,7 @@ impl Agent {
             "text": format!("{}{}{}", compaction::PREFIX, summary, compaction::SUFFIX)
         })]);
         let mut kept = prepared.kept;
-        if self.provider.name() == providers::ANTHROPIC {
+        if providers::format_of(self.provider.name()) == providers::ANTHROPIC {
             // Thinking is bound to the old prefix. Strip it only on copies: the archive and rollback need the original.
             self.provider.strip_reasoning(&mut kept);
         }
@@ -4339,6 +4358,7 @@ impl Agent {
         for (k, v) in settings {
             self.cfg.insert(k, v);
         }
+        self.drop_default_address();
         self.provider = providers::get_named(Some(provider_name)).map_err(RuntimeError::Config)?;
         self.load_prompt()?;
         self.request_ends.clear();
