@@ -176,7 +176,7 @@ pub enum Commands {
     Acp(AcpArgs),
     /// Token use: Drakon, and Codex and Claude Code from their local logs.
     Stats(StatsArgs),
-    /// Plan limits for the signed-in ChatGPT plan.
+    /// How much of your ChatGPT or Claude plan is used.
     Limits(LimitsArgs),
     /// Offline environment and security self-check (no API calls).
     Doctor,
@@ -429,7 +429,7 @@ pub struct StatsArgs {
 
 #[derive(Debug, Args)]
 pub struct LimitsArgs {
-    /// Service to show limits for (default chatgpt).
+    /// Service to show limits for: chatgpt (default) or claude.
     #[arg(default_value = "chatgpt")]
     pub service: String,
     /// Bypass cached limits.

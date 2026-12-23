@@ -143,6 +143,123 @@ pub fn account_text(cfg: &Map<String, Value>, meta: &Map<String, Value>) -> Stri
     }
 }
 
+/// Rows with their text at the same place as in the other parts of `/usage`, which arrive one after another.
+#[cfg(feature = "tui")]
+pub fn aligned(mut rows: Vec<drakon_core::limits::Row>) -> Vec<drakon_core::limits::Row> {
+    if let Some((label, _, _)) = rows.first_mut() {
+        *label = format!("{label:<15}");
+    }
+    rows
+}
+
+#[cfg(feature = "tui")]
+fn cached_share(cached: i64, input: i64) -> String {
+    if input > 0 {
+        format!(" ({:.0}%)", 100.0 * cached as f64 / input as f64)
+    } else {
+        String::new()
+    }
+}
+
+/// What this session used, for `/usage`.
+#[cfg(feature = "tui")]
+pub fn usage_rows(cfg: &Map<String, Value>, meta: &Map<String, Value>) -> Vec<drakon_core::limits::Row> {
+    use drakon_core::session::thousands;
+    let count = |key: &str| meta_i64(meta, key);
+    let (input, cached) = (count("input_tokens"), count("cached_tokens"));
+    let mut read = format!("{} tokens", thousands(input));
+    if cached > 0 {
+        read.push_str(&format!(
+            " · {} from the cache{}",
+            thousands(cached),
+            cached_share(cached, input)
+        ));
+    }
+    if count("cache_write_tokens") > 0 {
+        read.push_str(&format!(" · {} written to it", thousands(count("cache_write_tokens"))));
+    }
+    let mut written = format!("{} tokens", thousands(count("output_tokens")));
+    if count("reasoning_tokens") > 0 {
+        written.push_str(&format!(" · {} of them thinking", thousands(count("reasoning_tokens"))));
+    }
+    let mut calls = format!(
+        "{} to the model · {} to tools",
+        thousands(count("model_calls")),
+        thousands(count("tool_calls"))
+    );
+    let waited = meta_f64(meta, "model_latency_s");
+    if waited >= 1.0 {
+        calls.push_str(&format!(
+            " · {} waiting for the model",
+            drakon_core::limits::span(waited)
+        ));
+    }
+    let (used, window) = (count("last_context_tokens"), meta_i64(cfg, "context_window"));
+    let context = if window > 0 {
+        format!(
+            "{} of {} tokens ({:.0}%)",
+            thousands(used),
+            thousands(window),
+            100.0 * used as f64 / window as f64
+        )
+    } else {
+        format!("{} tokens", thousands(used))
+    };
+    let rows = [
+        ("This session", footer_model(cfg)),
+        ("  Calls", calls),
+        ("  Input", read),
+        ("  Output", written),
+        ("  Context", context),
+    ];
+    aligned(rows.map(|(label, text)| (label.to_string(), text, "")).to_vec())
+}
+
+/// What Drakon's sessions of the last seven days used, by model; nothing when there were none.
+///
+/// Blocking: reads the sessions' counters.
+#[cfg(feature = "tui")]
+pub fn recent_rows() -> Vec<drakon_core::limits::Row> {
+    const DAYS: f64 = 7.0;
+    const MODELS: usize = 5;
+    let mut by = std::collections::BTreeMap::new();
+    drakon_core::stats::drakon(drakon_core::home::epoch_secs() - DAYS * 86400.0, &mut by);
+    let line = |calls: i64, input: i64, cached: i64, output: i64| {
+        format!(
+            "{} call{} · in {}{} · out {}",
+            drakon_core::session::thousands(calls),
+            if calls == 1 { "" } else { "s" },
+            kfmt(input as f64),
+            cached_share(cached, input).replace(')', " cached)"),
+            kfmt(output as f64)
+        )
+    };
+    let mut models: Vec<_> = by.iter().filter(|(_, t)| t.calls > 0).collect();
+    if models.is_empty() {
+        return Vec::new();
+    }
+    models.sort_by_key(|(_, t)| std::cmp::Reverse(t.input + t.output));
+    let sum = |of: fn(&drakon_core::stats::Totals) -> i64| models.iter().map(|(_, t)| of(t)).sum::<i64>();
+    let total = line(sum(|t| t.calls), sum(|t| t.input), sum(|t| t.cached), sum(|t| t.output));
+    let sessions: usize = models.iter().map(|(_, t)| t.sessions.len()).sum();
+    let plural = if sessions == 1 { "" } else { "s" };
+    let mut rows = vec![(
+        "Last 7 days".to_string(),
+        format!("{sessions} Drakon session{plural} · {total}"),
+        "",
+    )];
+    for (at, (key, t)) in models.iter().take(MODELS).enumerate() {
+        let model = key.split_once('|').map_or(key.as_str(), |(_, model)| model);
+        let label = if at == 0 { "  By model" } else { "" };
+        let text = format!("{model} · {}", line(t.calls, t.input, t.cached, t.output));
+        rows.push((label.to_string(), text, ""));
+    }
+    if models.len() > MODELS {
+        rows.push((String::new(), format!("and {} more", models.len() - MODELS), "dim"));
+    }
+    aligned(rows)
+}
+
 /// Show the configured service without userinfo, query parameters or fragments.
 pub fn safe_service_address(base: &str) -> String {
     let clean = base.split(['?', '#']).next().unwrap_or("");
@@ -291,6 +408,32 @@ mod tests {
         assert_eq!(kfmt(512.0), "512");
         assert_eq!(kfmt(12_100.0), "12.1K");
         assert_eq!(kfmt(3_400_000.0), "3.4M");
+    }
+
+    #[cfg(feature = "tui")]
+    #[test]
+    fn usage_shows_everything_that_is_counted_and_nothing_that_is_not() {
+        let cfg = json!({"model": "claude-opus-5-6", "reasoning_effort": "low", "context_window": 1_000_000});
+        let meta = json!({"model_calls": 3, "tool_calls": 2, "input_tokens": 8705, "cached_tokens": 5615,
+                          "cache_write_tokens": 3080, "output_tokens": 217, "reasoning_tokens": 40,
+                          "last_context_tokens": 3084, "model_latency_s": 5.3});
+        let text = |meta: &Value| -> Vec<String> {
+            let rows = usage_rows(cfg.as_object().unwrap(), meta.as_object().unwrap());
+            rows.into_iter()
+                .map(|(label, text, _)| format!("{}: {text}", label.trim()))
+                .collect()
+        };
+        assert_eq!(
+            text(&meta),
+            [
+                "This session: claude-opus-5-6 · low",
+                "Calls: 3 to the model · 2 to tools · 5s waiting for the model",
+                "Input: 8,705 tokens · 5,615 from the cache (65%) · 3,080 written to it",
+                "Output: 217 tokens · 40 of them thinking",
+                "Context: 3,084 of 1,000,000 tokens (0%)",
+            ]
+        );
+        assert_eq!(text(&json!({}))[2..4], ["Input: 0 tokens", "Output: 0 tokens"]);
     }
 
     #[test]

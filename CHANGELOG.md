@@ -9,6 +9,8 @@ All notable changes to Drakon are listed here. The format follows
 - Claude models on your own Claude plan: `drakon login claude`, or Claude Agent in `/login`. Requests go through the
   `claude` program you installed and signed in to. Drakon does not see the sign-in, turns off the program's own tools,
   and runs the commands and keeps the transcript itself.
+- `/usage` shows the session's calls, tokens, cache and context in full, Drakon's last seven days by model, and how much
+  of each connected ChatGPT and Claude plan is used and when its limits reset. `drakon limits claude` prints the latter.
 
 ## [0.1.0] - 2026-12-22
 

@@ -192,6 +192,9 @@ while IFS= read -r line; do
     *'"initialize"'*)
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"start\",\"response\":{\"account\":$(cat "$d/account"),\"models\":[{\"value\":\"default\",\"resolvedModel\":\"claude-opus-5-6\",\"displayName\":\"Default\"},{\"value\":\"opus\",\"resolvedModel\":\"claude-opus-5-6\",\"displayName\":\"Opus\",\"supportedEffortLevels\":[\"low\",\"max\"]}]}}}"
       [ -n "${goes_on-}" ] && text ;;
+    *'"get_usage"'*)
+      if [ -e "$d/old" ]; then echo '{"type":"control_response","response":{"subtype":"error","request_id":"usage","error":"unknown request"}}'
+      else echo '{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"rate_limits":{"five_hour":{"utilization":19}}}}}'; fi ;;
     *'"client_composed"'*'hang'*) ;;
     *'"client_composed"'*'limit'*)
       echo '{"type":"result","is_error":true,"result":"You have hit your limit","api_error_status":429,"terminal_reason":"api_error"}' ;;
@@ -435,4 +438,24 @@ async fn the_plan_and_its_models_are_known_without_asking_a_model() {
     );
     assert_eq!(plan.models[0].efforts, ["low", "max"]);
     assert!(!host.read("told").contains("client_composed"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_is_left_of_the_plan_is_read_without_asking_a_model() {
+    let (host, provider) = Host::new();
+    let (name, limits) = usage(provider.program.as_deref()).await.unwrap();
+    assert_eq!(
+        (name.as_str(), &limits["five_hour"]["utilization"]),
+        ("Claude Pro", &json!(19))
+    );
+    assert!(!host.read("told").contains("client_composed"));
+
+    // A program from before it could say.
+    std::fs::write(host.dir.path().join("old"), "").unwrap();
+    let err = usage(provider.program.as_deref()).await.unwrap_err();
+    assert!(
+        matches!(&err, PlanError::Failed(why) if why.contains("unknown request")),
+        "{err}"
+    );
 }

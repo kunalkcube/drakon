@@ -33,6 +33,8 @@ const SERVER: &str = "drakon";
 const RESULT_CHARS: u64 = 500_000;
 /// The longest text passed as an environment variable (Linux allows 128 KiB for one).
 const ENV_TEXT: usize = 100_000;
+/// Seconds it gets to ask the service about the plan.
+const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The `claude` program: on PATH, or where its installers put it, which a program started from the desktop (with the
 /// short PATH of a graphical session) would not find by PATH alone.
@@ -119,6 +121,20 @@ async fn ask_plan(program: Option<&Path>) -> Result<(Live, String, Value), PlanE
     let info = live.handshake(None).await?;
     let name = signed_in(&info).map_err(Stop::Failed)?;
     Ok((live, name, info))
+}
+
+/// The plan's name and how much of its limits is used, as the program reports it (`rate_limits`). No model is called.
+pub async fn usage(program: Option<&Path>) -> Result<(String, Value), PlanError> {
+    let (mut live, name, _) = ask_plan(program).await?;
+    // Without what it would work out from its own sessions on this computer, which takes long and is not the plan's.
+    let asked = json!({"subtype": "get_usage", "skip_behaviors": true});
+    let answer = live.request("usage", asked, USAGE_TIMEOUT, None).await?;
+    match answer.get("rate_limits") {
+        Some(limits @ Value::Object(_)) => Ok((name, limits.clone())),
+        _ => Err(PlanError::Failed(
+            "the claude program has no limits for this account".into(),
+        )),
+    }
 }
 
 /// Ask the program who is signed in and which models the plan has. No model is called, so it costs nothing.

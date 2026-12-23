@@ -340,7 +340,10 @@ pub const COMMAND_GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("/model", "switch the model, to one of any provider you connected"),
             ("/effort", "reasoning effort, among those the model takes"),
-            ("/usage", "this session's tokens (and your ChatGPT plan's page)"),
+            (
+                "/usage",
+                "tokens used, and what is left of your ChatGPT and Claude plans",
+            ),
         ],
     ),
     (

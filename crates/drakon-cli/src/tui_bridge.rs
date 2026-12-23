@@ -93,6 +93,8 @@ pub mod interactive {
             receipt: Receipt,
         },
         Notice(String),
+        /// More of what `/usage` shows.
+        Usage(Vec<drakon_core::limits::Row>),
         ShellFinished {
             command: String,
             share: bool,
@@ -1096,6 +1098,36 @@ pub mod interactive {
             waited_for
         }
 
+        /// Show what Drakon used lately, then each connected plan's limits as soon as it answers: they come from other
+        /// programs, and a slow one must not hold up the rest.
+        fn read_usage(&self) {
+            let inner = self.inner.clone();
+            tokio::task::spawn_blocking(move || {
+                inner.emit(UiEvent::Usage(status::recent_rows()));
+                let connected = connect::providers();
+                let plans = [
+                    connected
+                        .iter()
+                        .find(|p| connect::on_claude_plan(&p.config))
+                        .map(|p| ("claude", p)),
+                    connected
+                        .iter()
+                        .find(|p| connect::on_plan(&p.config))
+                        .map(|p| ("chatgpt", p)),
+                ];
+                for (service, provider) in plans.into_iter().flatten() {
+                    let (inner, name) = (inner.clone(), provider.name.clone());
+                    tokio::task::spawn_blocking(move || {
+                        if let Some(value) = drakon_core::limits::of(service, false) {
+                            let now = drakon_core::home::epoch_secs();
+                            let rows = drakon_core::limits::report(&name, &value, now);
+                            inner.emit(UiEvent::Usage(status::aligned(rows)));
+                        }
+                    });
+                }
+            });
+        }
+
         /// Connect the service with this ID (`/login ID`, or a row of the list).
         fn connect_to(&self, service: &str) -> SlashOutcome {
             match service {
@@ -1489,34 +1521,12 @@ pub mod interactive {
                     ))
                 }
                 "/usage" => {
-                    let meta = self.inner.view.lock().unwrap().meta.clone();
-                    let m = &meta;
-                    let get = |k: &str| status::kfmt(m.get(k).and_then(Value::as_f64).unwrap_or(0.0));
-                    let mut lines = vec![format!(
-                        "This session: {} model call{} · in {}{} · out {}",
-                        m.get("model_calls").and_then(Value::as_i64).unwrap_or(0),
-                        if m.get("model_calls").and_then(Value::as_i64).unwrap_or(0) == 1 {
-                            ""
-                        } else {
-                            "s"
-                        },
-                        get("input_tokens"),
-                        match m.get("input_tokens").and_then(Value::as_f64).unwrap_or(0.0) {
-                            input if input > 0.0 => format!(
-                                " ({:.0}% cached)",
-                                100.0 * m.get("cached_tokens").and_then(Value::as_f64).unwrap_or(0.0) / input
-                            ),
-                            _ => String::new(),
-                        },
-                        get("output_tokens"),
-                    )];
-                    if m.get("auth").and_then(Value::as_str) == Some("chatgpt") {
-                        lines.push(format!(
-                            "Your ChatGPT plan's usage: {}",
-                            drakon_runtime::auth::USAGE_URL
-                        ));
-                    }
-                    SlashOutcome::Said(lines.join("\n"))
+                    let (cfg, meta) = {
+                        let view = self.inner.view.lock().unwrap();
+                        (view.cfg.clone(), view.meta.clone())
+                    };
+                    self.read_usage();
+                    SlashOutcome::Status(status::usage_rows(&cfg, &meta))
                 }
                 "/model" => {
                     if arg.is_empty() {
@@ -2503,6 +2513,7 @@ pub mod interactive {
                     | UiEvent::Files(..)
                     | UiEvent::Models
                     | UiEvent::SignInLink(..)
+                    | UiEvent::Usage(..)
                     | UiEvent::Notice(..) => false,
                     _ => true,
                 };
@@ -2562,6 +2573,11 @@ pub mod interactive {
                         app.set_status_line(line);
                     }
                     UiEvent::Notice(text) => app.renderer.info(&text),
+                    UiEvent::Usage(rows) if rows.is_empty() => {}
+                    UiEvent::Usage(mut rows) => {
+                        rows.insert(0, (String::new(), String::new(), ""));
+                        app.renderer.status(rows);
+                    }
                     UiEvent::Models => show_models(&backend, &mut picker),
                     UiEvent::Checked(number, flow, found) => {
                         if backend.end_attempt(number) {

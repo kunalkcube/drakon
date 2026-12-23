@@ -435,59 +435,17 @@ pub fn cmd_stats(args: StatsArgs) -> i32 {
 
 /// `drakon limits`.
 pub fn cmd_limits(args: LimitsArgs) -> i32 {
-    let value = limits::read(&args.service, args.fresh, limits::chatgpt)
+    let value = limits::of(&args.service, args.fresh)
         .unwrap_or_else(|| json!({"state": "unsupported", "detail": format!("No reader for {}.", args.service)}));
     if args.json {
         println!("{}", serde_json::to_string(&value).unwrap_or_default());
         return 0;
     }
-    let state = value.get("state").and_then(Value::as_str).unwrap_or("");
-    match state {
-        "ok" => {
-            let service = value.get("service").and_then(Value::as_str).unwrap_or("ChatGPT plan");
-            let plan = value.get("plan").and_then(Value::as_str).unwrap_or("");
-            println!("{service} ({plan})");
-            if let Some(windows) = value.get("windows").and_then(Value::as_array) {
-                for w in windows {
-                    let id = w.get("id").and_then(Value::as_str).unwrap_or("");
-                    let used = w.get("used_percent").and_then(Value::as_f64).unwrap_or(0.0);
-                    let mins = w.get("minutes").and_then(Value::as_i64);
-                    match mins {
-                        Some(m) => println!("  {id}: {used:.0}% used ({} min window)", m),
-                        None => println!("  {id}: {used:.0}% used"),
-                    }
-                }
-            }
-            if let Some(manage) = value.get("manage").and_then(Value::as_str) {
-                println!("Manage usage: {manage}");
-            }
-            0
-        }
-        "missing" => {
-            let install = value
-                .get("install")
-                .and_then(Value::as_str)
-                .unwrap_or(limits::CODEX_INSTALL);
-            println!("No reader installed. Install it with: {install}");
-            1
-        }
-        "signed_out" => {
-            let login = value
-                .get("login")
-                .and_then(Value::as_str)
-                .unwrap_or(limits::CODEX_LOGIN);
-            println!("Not signed in. Run `{login}`.");
-            1
-        }
-        _ => {
-            let detail = value
-                .get("detail")
-                .and_then(Value::as_str)
-                .unwrap_or("Could not read limits.");
-            println!("{detail}");
-            1
-        }
+    let name = value.get("service").and_then(Value::as_str).unwrap_or(&args.service);
+    for (label, text, _) in limits::report(name, &value, drakon_core::home::epoch_secs()) {
+        println!("{label:<16}  {text}");
     }
+    i32::from(value.get("state").and_then(Value::as_str) != Some("ok"))
 }
 
 /// Parse a CLI value: JSON when valid, otherwise a plain string.
