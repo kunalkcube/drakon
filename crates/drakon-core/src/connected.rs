@@ -657,6 +657,23 @@ pub async fn http_get_json(url: &str, headers: &[(&str, &str)], timeout: Duratio
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// Marks a models.json entry whose context window came from the provider's own list.
+const LISTED: &str = "listed";
+
+/// Drop the context windows of models whose provider has listed its own. A ChatGPT plan, for example, allows less than
+/// the catalog says.
+pub fn keep_listed_windows(updates: &mut BTreeMap<String, Map<String, Value>>) {
+    let cache = session::models_cache();
+    for (slug, entry) in updates {
+        if cache
+            .get("models")
+            .is_some_and(|known| known[slug][LISTED] == json!(true))
+        {
+            entry.remove("context_window");
+        }
+    }
+}
+
 /// Add to what models.json knows of each model.
 pub fn save_models_cache(
     updates: &BTreeMap<String, Map<String, Value>>,
@@ -727,6 +744,7 @@ pub async fn refresh_models_cache(
                 }
                 if let Some(cw) = m.get("max_input_tokens").and_then(Value::as_u64) {
                     entry.insert("context_window".into(), Value::from(cw));
+                    entry.insert(LISTED.into(), json!(true));
                 }
                 updates.insert(slug.clone(), entry);
                 out.push((slug.clone(), display.unwrap_or(slug)));
@@ -790,6 +808,7 @@ pub async fn refresh_models_cache(
             }
             if let Some(cw) = m.get("context_window").and_then(Value::as_u64) {
                 entry.insert("context_window".into(), Value::from(cw));
+                entry.insert(LISTED.into(), json!(true));
             }
             updates.insert(slug.clone(), entry);
             if m.get("visibility").and_then(Value::as_str).unwrap_or("list") == "list" {
@@ -806,6 +825,26 @@ pub async fn refresh_models_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_catalog_does_not_replace_a_window_the_provider_lists() {
+        let home = tempfile::tempdir().unwrap();
+        crate::home::with_home_override(home.path(), || {
+            let models = json!({"on-plan": {"context_window": 272_000, "listed": true},
+                                "other": {"context_window": 1}});
+            std::fs::write(home.path().join("models.json"), json!({"models": models}).to_string()).unwrap();
+            let entry = Map::from_iter([("context_window".to_string(), json!(1_050_000))]);
+            let mut updates: BTreeMap<String, Map<String, Value>> = ["on-plan", "other", "new"]
+                .into_iter()
+                .map(|name| (name.to_string(), entry.clone()))
+                .collect();
+            keep_listed_windows(&mut updates);
+            save_models_cache(&updates, None).unwrap();
+            let window = |model: &str| session::context_window(model).unwrap();
+            assert_eq!(window("on-plan"), Some(272_000));
+            assert_eq!((window("other"), window("new")), (Some(1_050_000), Some(1_050_000)));
+        });
+    }
 
     #[test]
     fn a_list_is_not_asked_for_when_that_would_renew_the_sign_in() {

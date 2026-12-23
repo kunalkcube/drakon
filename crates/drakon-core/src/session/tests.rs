@@ -722,13 +722,15 @@ fn service_presets_fill_their_address() {
 }
 
 #[test]
-fn context_windows_come_from_the_cache_then_the_table_then_the_catalog() {
+fn context_windows_come_from_the_cache_then_the_catalog() {
     let home_dir = home();
     with_home_override(home_dir.path(), || {
-        // The built-in table.
-        assert_eq!(context_window("claude-opus-5-5").unwrap(), Some(1_000_000));
+        // The bundled catalog.
+        let known = |name: &str| modelmetadata::lookup(name)["context_window"].as_u64();
+        assert!(known("claude-opus-5-5").is_some() && known("gpt-6-astra").is_some());
+        assert_eq!(context_window("claude-opus-5-5").unwrap(), known("claude-opus-5-5"));
         // The base name is tried too (a gateway prefix).
-        assert_eq!(context_window("gw-gpt-6.1-sol").unwrap(), Some(500_000));
+        assert_eq!(context_window("gw-gpt-6-astra").unwrap(), known("gpt-6-astra"));
         // The cached models.json entry wins.
         std::fs::write(
             home_dir.path().join("models.json"),
@@ -736,19 +738,6 @@ fn context_windows_come_from_the_cache_then_the_table_then_the_catalog() {
         )
         .unwrap();
         assert_eq!(context_window("claude-opus-5-5").unwrap(), Some(12345));
-        // Then the bundled catalog.
-        let catalog: Value = serde_json::from_str(crate::MODEL_METADATA_JSON).unwrap();
-        let name = catalog["models"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .find(|k| !context_windows().iter().any(|(known, _)| known == k))
-            .cloned()
-            .expect("a catalog model the table does not know");
-        let bundled = modelmetadata::lookup(&name)
-            .get("context_window")
-            .and_then(Value::as_u64);
-        assert_eq!(context_window(&name).unwrap(), bundled);
         assert_eq!(context_window("no-such-model-xyz").unwrap(), None);
         // The metadata merges all sources.
         let meta = model_metadata("claude-opus-5-5");
@@ -782,6 +771,7 @@ fn base_names_drop_gateway_prefixes() {
     assert_eq!(base_model("deepseek/deepseek-reasoner"), "deepseek-reasoner");
     assert_eq!(base_model("my-gateway-claude-opus-5-5"), "claude-opus-5-5");
     assert_eq!(base_model("qwen3.8-max@default"), "qwen3.8-max");
+    assert_eq!(base_model("gw-some-new-model"), "gw-some-new-model");
     assert_eq!(base_model(""), "");
 }
 

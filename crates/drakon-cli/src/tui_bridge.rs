@@ -1037,6 +1037,23 @@ pub mod interactive {
             started.then_some(providers)
         }
 
+        /// Update the session with its model's context window after a new model list was downloaded. Does nothing while a
+        /// turn is running.
+        fn update_model_details(&self) {
+            let Some(mut agent) = self.try_agent() else { return };
+            let model = agent.cfg.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+            let window = session::model_changes(&agent.cfg, &model)
+                .ok()
+                .and_then(|changes| changes.get("context_window").cloned())
+                .filter(|window| !window.is_null() && agent.cfg.get("context_window") != Some(window));
+            if let Some(window) = window {
+                let _ = self.set_session_config(&mut agent, "context_window", window);
+            }
+            self.inner.publish_agent(&agent);
+            drop(agent);
+            self.inner.refresh_view();
+        }
+
         /// Use `model`: of the provider with this ID, or of the session's own.
         fn use_model(&self, id: Option<&str>, model: &str) -> SlashOutcome {
             let Some(mut agent) = self.try_agent() else {
@@ -1354,6 +1371,7 @@ pub mod interactive {
             self.inner.emit(UiEvent::Notice(format!("{name} is connected.")));
             // It is the one in use, with its credentials renewed: go on with the model that is chosen.
             if connect::current(&connect::providers(), &self.current_cfg()).is_some_and(|own| own.id == id) {
+                self.refresh_models(true);
                 return SlashOutcome::Silent;
             }
             let mut pick = self.model_picker().subtitle(format!(
@@ -2578,7 +2596,11 @@ pub mod interactive {
                         rows.insert(0, (String::new(), String::new(), ""));
                         app.renderer.status(rows);
                     }
-                    UiEvent::Models => show_models(&backend, &mut picker),
+                    UiEvent::Models => {
+                        backend.update_model_details();
+                        refresh_footer(&backend, &mut app);
+                        show_models(&backend, &mut picker)
+                    }
                     UiEvent::Checked(number, flow, found) => {
                         if backend.end_attempt(number) {
                             close_waiting(&mut picker);

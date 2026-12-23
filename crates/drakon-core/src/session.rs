@@ -514,105 +514,20 @@ pub fn place(name: &str) -> Option<(&'static str, &'static str)> {
         .map(|(_, pattern, what)| (*pattern, *what))
 }
 
-/// Context windows reported by `GET /v1/models` on the ChatGPT plan (2026-10-11); the cache in models.json is
-/// preferred. Kept as a table so a session without a cached model list still knows its window.
-pub fn context_windows() -> &'static [(&'static str, u64)] {
-    &[
-        ("gpt-6.2-astra", 1_050_000),
-        ("gpt-6.2-sol", 1_050_000),
-        ("gpt-6.1-terra", 1_050_000),
-        ("gpt-6.1-sol", 500_000),
-        ("gpt-6-astra", 272_000),
-        ("gpt-6-sol", 272_000),
-        ("gpt-6-luna", 272_000),
-        ("gpt-5.6-sol", 272_000),
-        ("gpt-5.6-terra", 272_000),
-        ("gpt-5.6-luna", 272_000),
-        // Anthropic documented model context windows, 2026-11
-        ("claude-fable-5-2", 1_000_000),
-        ("claude-fable-5-1", 1_000_000),
-        ("claude-fable-5", 1_000_000),
-        ("claude-opus-5-6", 1_000_000),
-        ("claude-opus-5-5", 1_000_000),
-        ("claude-opus-5", 1_000_000),
-        ("claude-opus-4-8", 1_000_000),
-        ("claude-opus-4-7", 1_000_000),
-        ("claude-opus-4-6", 1_000_000),
-        ("claude-sonnet-4-6", 1_000_000),
-        ("claude-sonnet-5-6", 1_000_000),
-        ("claude-sonnet-5-5", 1_000_000),
-        ("claude-sonnet-5", 1_000_000),
-        ("claude-haiku-5-5", 1_000_000),
-        ("claude-haiku-4-5", 200_000),
-        ("claude-sonnet-4-5", 200_000),
-        ("claude-opus-4-5", 200_000),
-        // Mainstream third-party models when GET /models omits a context window.
-        ("gemini-4-neon", 1_048_576),
-        ("gemini-4-hydrogen", 1_048_576),
-        ("gemini-4-carbon", 1_048_576),
-        ("gemini-4-argon", 1_048_576),
-        ("gemini-3.8-flash", 1_048_576),
-        ("gemini-3.1-pro-preview", 1_048_576),
-        ("gemini-2.5-pro", 1_048_576),
-        ("gemini-2.5-flash", 1_048_576),
-        ("deepseek-v4-pro", 1_048_576),
-        ("deepseek-v4.1-flash", 1_048_576),
-        ("deepseek-v4-flash", 1_048_576),
-        ("deepseek-chat", 128_000),
-        ("deepseek-reasoner", 128_000),
-        ("kimi-k3.1-pro", 1_048_576),
-        ("kimi-k3", 1_048_576),
-        ("kimi-k2.7-code", 262_144),
-        ("kimi-k2.6", 262_144),
-        ("qwen4-max", 1_000_000),
-        ("qwen3.8-max", 1_000_000),
-        ("qwen3.8-flash", 1_000_000),
-        ("glm-5.3", 1_048_576),
-        ("glm-5.3-flash", 1_048_576),
-        ("glm-5", 200_000),
-        ("glm-4.7", 200_000),
-        ("MiniMax-M3", 1_000_000),
-        ("MiniMax-M3.1-Flash", 1_048_576),
-        ("minimax-m3", 1_000_000),
-        ("minimax-m3.1-flash", 1_048_576),
-        ("mistral-large-4", 1_048_576),
-        ("mistral-large-4-0", 1_048_576),
-        ("devstral-2512", 262_144),
-        ("gpt-oss-120b", 131_072),
-        ("grok-4.7", 500_000),
-        ("grok-4.6", 500_000),
-        ("grok-4.5", 500_000),
-        ("grok-4", 256_000),
-    ]
-}
-
-/// The model's own name without a gateway or provider prefix (`gw-gpt-6-astra` -> `gpt-6-astra`).
+/// The model's own name without a gateway or provider prefix (`gw-gpt-6-astra` -> `gpt-6-astra`): the longest end of
+/// it that the bundled catalog knows.
 pub fn base_model(model: &str) -> String {
     let name = model.split('@').next().unwrap_or("");
     let slug = name.rsplit('/').next().unwrap_or(name);
     let slug = slug.split(':').next().unwrap_or(slug);
     let low = slug.to_lowercase();
-    for family in [
-        "claude-",
-        "gemini-",
-        "deepseek-",
-        "kimi-",
-        "qwen",
-        "glm-",
-        "minimax-",
-        "grok-",
-    ] {
-        if let Some(i) = low.find(family) {
-            return low[i..].to_string();
-        }
-    }
-    let mut best: Option<&str> = None;
-    for &(key, _) in context_windows() {
-        if low.ends_with(&format!("-{key}")) && best.map(|b| key.len() > b.len()).unwrap_or(true) {
-            best = Some(key);
-        }
-    }
-    best.map(str::to_string).unwrap_or(slug.to_string())
+    std::iter::once(0)
+        .chain(low.match_indices('-').map(|(at, _)| at + 1))
+        .map(|start| &low[start..])
+        .filter(|end| end.contains('-'))
+        .find(|end| !modelmetadata::lookup(end).is_empty())
+        .unwrap_or(slug)
+        .to_string()
 }
 
 /// `$DRAKON_HOME/sessions`.
@@ -2325,7 +2240,7 @@ fn model_changes_with(
     Ok(changed)
 }
 
-/// The context window of `model`: the cached models.json entry, then the built-in table, then the bundled catalog.
+/// The context window of `model`: the cached models.json entry, then the bundled catalog.
 pub fn context_window(model: &str) -> Result<Option<u64>> {
     let cache = models_cache();
     let known = cache
@@ -2343,13 +2258,6 @@ pub fn context_window_with(model: &str, known: &Map<String, Value>) -> Result<Op
         return Ok(Some(n));
     }
     let bm = base_model(model);
-    let table = |key: &str| context_windows().iter().find(|(name, _)| *name == key).map(|(_, n)| *n);
-    if let Some(n) = table(model)
-        .or_else(|| table(&bm))
-        .or_else(|| table(&bm.to_lowercase()))
-    {
-        return Ok(Some(n));
-    }
     for name in [model, bm.as_str()] {
         if let Some(n) = modelmetadata::lookup(name)
             .get("context_window")

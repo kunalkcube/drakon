@@ -6,6 +6,8 @@ All notable changes to Drakon are listed here. The format follows
 
 ## [Unreleased]
 
+- Context windows come from your provider's model list or models.dev instead of a built-in table. `drakon models --sync`
+  no longer overwrites the limits your provider lists, such as the lower ones of a ChatGPT plan.
 - OpenAI: the system prompt is sent as the first message, so that GPT-6.2 and later read it from the prompt cache instead
   of charging it in full on every call.
 - Anthropic API: after the model edits its transcript, the part before the edit is still read from the prompt cache.

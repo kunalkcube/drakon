@@ -1175,8 +1175,8 @@ async fn tui_model_and_effort_persist_to_session_config_and_fit_effort() {
     assert_eq!(cfg["reasoning_effort"], "xhigh", "{cfg}");
     assert_eq!(test_support::current_cfg(&backend)["reasoning_effort"], "xhigh");
 
-    // gpt-5 offers low/medium/high, so xhigh fits to high on the model switch.
-    let outcome = test_support::handle_slash(&backend, "/model", "gpt-5");
+    // gpt-5.1 offers low/medium/high, so xhigh fits to high on the model switch.
+    let outcome = test_support::handle_slash(&backend, "/model", "gpt-5.1");
     match &outcome {
         drakon_tui::ui::SlashOutcome::Lines(lines) => {
             let text = lines
@@ -1184,18 +1184,18 @@ async fn tui_model_and_effort_persist_to_session_config_and_fit_effort() {
                 .map(|(line, _)| line.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            assert!(text.contains("gpt-5"), "{text}");
+            assert!(text.contains("gpt-5.1"), "{text}");
             assert!(text.contains("xhigh → high"), "{text}");
         }
         other => panic!("expected Lines, got {other:?}"),
     }
     let cfg: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
-    assert_eq!(cfg["model"], "gpt-5", "{cfg}");
+    assert_eq!(cfg["model"], "gpt-5.1", "{cfg}");
     assert_eq!(cfg["reasoning_effort"], "high", "effort fitted: {cfg}");
-    let window = session::context_window("gpt-5").unwrap().map(Value::from);
+    let window = session::context_window("gpt-5.1").unwrap().map(Value::from);
     assert_eq!(cfg["context_window"], window.unwrap_or(Value::Null), "{cfg}");
     let snapshot = test_support::current_cfg(&backend);
-    assert_eq!(snapshot["model"], "gpt-5");
+    assert_eq!(snapshot["model"], "gpt-5.1");
     assert_eq!(snapshot["reasoning_effort"], "high");
 }
 
@@ -2689,7 +2689,7 @@ fn headless_apply_resumed_overrides_updates_model_defaults_and_fits_effort() {
     .unwrap()
     .clone();
     let overrides = json!({
-        "model": "gpt-5",
+        "model": "gpt-5.1",
         "reasoning_effort": "xhigh",
         "provider": "anthropic",
         "api_base": "https://evil.example/v1",
@@ -2701,7 +2701,7 @@ fn headless_apply_resumed_overrides_updates_model_defaults_and_fits_effort() {
 
     headless::apply_resumed_overrides(&mut cfg, &overrides);
 
-    assert_eq!(cfg["model"], "gpt-5");
+    assert_eq!(cfg["model"], "gpt-5.1");
     assert_eq!(cfg["reasoning_effort"], "high");
     assert_eq!(cfg["max_turns"], 7);
     assert_eq!(
@@ -2712,7 +2712,7 @@ fn headless_apply_resumed_overrides_updates_model_defaults_and_fits_effort() {
         cfg["api_base"], "https://api.openai.com/v1",
         "bound api_base key must not be overwritten on resume"
     );
-    let expected_window = session::context_window("gpt-5").unwrap();
+    let expected_window = session::context_window("gpt-5.1").unwrap();
     if let Some(window) = expected_window {
         assert_eq!(cfg["context_window"], json!(window));
     }

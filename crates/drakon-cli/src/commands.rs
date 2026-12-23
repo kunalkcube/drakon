@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use drakon_core::auth::Store as CoreAuthStore;
-use drakon_core::connected::{credentials_problem, http_get_json, refresh_models_cache, save_models_cache};
+use drakon_core::connected::{
+    credentials_problem, http_get_json, keep_listed_windows, refresh_models_cache, save_models_cache,
+};
 use drakon_core::connections::{self, Mutation};
 use drakon_core::modelmetadata;
 use drakon_core::providers;
@@ -181,6 +183,10 @@ pub async fn cmd_login(args: LoginArgs) -> i32 {
         }
         Ok(id)
     });
+    // The plan has limits of its own; the first session should know them.
+    if let Ok(cwd) = std::env::current_dir() {
+        drakon_core::connected::first_lists(&cwd).await;
+    }
     say_connected(connected, "drakon login --default");
     0
 }
@@ -429,7 +435,20 @@ fn catalog_capabilities(info: &Value) -> Map<String, Value> {
     modelmetadata::clean(&combined)
 }
 
-/// Merge capabilities across hosts: smallest limits, intersection of modalities, all() reasoning.
+/// The most frequent value, the smaller one on a tie.
+fn most_common(values: impl Iterator<Item = i64>) -> Option<i64> {
+    let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
+    for value in values {
+        *counts.entry(value).or_default() += 1;
+    }
+    let most = counts.values().max().copied()?;
+    counts
+        .into_iter()
+        .find(|(_, count)| *count == most)
+        .map(|(value, _)| value)
+}
+
+/// Merge capabilities across hosts: the most common limits, intersection of modalities, all() reasoning.
 fn catalog_build(catalog: &Map<String, Value>) -> BTreeMap<String, Map<String, Value>> {
     let mut groups: BTreeMap<String, Vec<Map<String, Value>>> = BTreeMap::new();
     for provider in catalog.values() {
@@ -461,12 +480,9 @@ fn catalog_build(catalog: &Map<String, Value>) -> BTreeMap<String, Map<String, V
     for (name, entries) in all {
         let mut merged = Map::new();
         for key in modelmetadata::LIMITS {
-            let values: Vec<i64> = entries
-                .iter()
-                .filter_map(|e| e.get(key).and_then(Value::as_i64))
-                .collect();
-            if let Some(min) = values.into_iter().min() {
-                merged.insert(key.to_string(), Value::from(min));
+            let values = entries.iter().filter_map(|e| e.get(key).and_then(Value::as_i64));
+            if let Some(limit) = most_common(values) {
+                merged.insert(key.to_string(), Value::from(limit));
             }
         }
         let modality_sets: Vec<std::collections::BTreeSet<String>> = entries
@@ -552,8 +568,10 @@ async fn sync_catalog(url: Option<&str>) -> Result<usize, String> {
     if updates.is_empty() {
         return Ok(0);
     }
+    let count = updates.len();
+    keep_listed_windows(&mut updates);
     save_models_cache(&updates, Some(&efforts))?;
-    Ok(updates.len())
+    Ok(count)
 }
 
 /// `drakon models`.
@@ -1237,4 +1255,24 @@ pub fn cmd_skills() -> i32 {
         println!("This folder is not trusted, so its own skills are left out.");
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_host_with_a_cut_down_model_does_not_decide_its_limit() {
+        let host = |context: i64| json!({"models": {"lab/m": {"limit": {"context": context, "output": 10}}}});
+        let catalog = json!({"a": host(1_000_000), "b": host(1_000_000), "c": host(32_000)});
+        let built = catalog_build(catalog.as_object().unwrap());
+        assert_eq!(built["lab/m"]["context_window"], json!(1_000_000));
+        assert_eq!(
+            built["m"]["context_window"],
+            json!(1_000_000),
+            "also under its bare name"
+        );
+        assert_eq!(most_common([5, 3].into_iter()), Some(3), "the smaller one on a tie");
+        assert_eq!(most_common(std::iter::empty()), None);
+    }
 }
