@@ -15,6 +15,27 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Anthropic {
     /// The HTTP client; None means the real network.
     pub transport: Option<std::sync::Arc<dyn HttpTransport>>,
+    /// A fingerprint of each message of the last answered request, to find the first one that changed since.
+    sent: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+/// A fingerprint of each message, in order.
+fn fingerprints(messages: &[Value]) -> Vec<u64> {
+    use std::hash::{Hash, Hasher};
+    messages
+        .iter()
+        .map(|message| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            json_text(message).hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect()
+}
+
+/// The request ends before the first message that differs between `sent` and `now`. The cache cannot be read past it.
+fn ends_still_cached(ends: &[usize], sent: &[u64], now: &[u64]) -> Vec<usize> {
+    let shared = sent.iter().zip(now).take_while(|(a, b)| a == b).count();
+    ends.iter().copied().filter(|end| *end <= shared).collect()
 }
 
 impl Anthropic {
@@ -249,7 +270,8 @@ impl Anthropic {
             .collect()
     }
 
-    /// Messages that get an explicit prompt-cache breakpoint: where each of the last three requests ended.
+    /// Messages that get an explicit prompt-cache breakpoint: where each of the last three requests in `ends` ended.
+    /// The caller leaves out the ends past an edit, so these are the last ones before it.
     ///
     /// The top-level automatic breakpoint caches every request whole, but a read only finds an entry written at an
     /// earlier breakpoint within about 20 blocks. When the transcript is edited near its end, the last request's entry
@@ -661,8 +683,19 @@ impl Provider for Anthropic {
             .and_then(Value::as_array)
             .map(|m| m.len())
             .unwrap_or(0);
+        let now = fingerprints(
+            wire_map
+                .get("messages")
+                .and_then(Value::as_array)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[]),
+        );
+        let ends = {
+            let sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+            ends_still_cached(&agent.request_ends(), &sent, &now)
+        };
         let points = Anthropic::cache_points(
-            &agent.request_ends(),
+            &ends,
             wire_map
                 .get("messages")
                 .and_then(Value::as_array)
@@ -766,12 +799,10 @@ impl Provider for Anthropic {
                     .unwrap_or(0);
                 agent.set_last_cache_tokens(tokens);
             }
-            let mut ends = agent.request_ends();
+            let mut ends = ends;
             ends.push(end);
-            if ends.len() > 3 {
-                ends.remove(0);
-            }
             agent.set_request_ends(ends);
+            *self.sent.lock().unwrap_or_else(|e| e.into_inner()) = now;
             Ok(Anthropic::normalized(&result))
         })
     }
@@ -1186,6 +1217,29 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_far_back_keeps_the_cache_before_it() {
+        let message = |i: usize, text: &str| {
+            json!({"role": if i.is_multiple_of(2) { "user" } else { "assistant" },
+                   "content": [{"type": "text", "text": text}]})
+        };
+        let mut messages: Vec<Value> = (0..40).map(|i| message(i, &format!("m{i}"))).collect();
+        let sent = fingerprints(&messages);
+        let ends: Vec<usize> = (1..=20).map(|n| n * 2).collect();
+        messages.push(message(40, "m40"));
+        // While the conversation only grows, the marks are where the last three requests ended, as before.
+        let kept = ends_still_cached(&ends, &sent, &fingerprints(&messages));
+        assert_eq!(kept, ends);
+        assert_eq!(Anthropic::cache_points(&kept, &messages), [35, 37, 39]);
+        // The model shortens a message ten requests back: the marks move to the last ends before it.
+        messages[20] = message(20, "[removed]");
+        let kept = ends_still_cached(&ends, &sent, &fingerprints(&messages));
+        assert_eq!(kept.last(), Some(&20));
+        assert_eq!(Anthropic::cache_points(&kept, &messages), [15, 17, 19]);
+        // Nothing of another conversation is counted on.
+        assert!(ends_still_cached(&ends, &[], &sent).is_empty());
+    }
+
+    #[test]
     fn cache_points_skip_breakpoints_already_in_the_transcript() {
         let mut messages: Vec<Value> = (0..6)
             .map(|i| {
@@ -1510,6 +1564,7 @@ mod tests {
         };
         let anthropic = Anthropic {
             transport: Some(std::sync::Arc::new(OneShot(ok_reply))),
+            ..Anthropic::default()
         };
         let mut host = TestHost::default();
         host.cfg.insert("model".into(), json!("claude-opus-4-6"));
@@ -1527,6 +1582,7 @@ mod tests {
         };
         let anthropic_err = Anthropic {
             transport: Some(std::sync::Arc::new(OneShot(err_reply))),
+            ..Anthropic::default()
         };
         let err = anthropic_err
             .send(&mut host, Some("sk-test"), "api_key")

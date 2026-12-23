@@ -22,7 +22,7 @@ impl Responses {
         let cfg = agent.cfg();
         let get = |key: &str| cfg.get(key).cloned().unwrap_or(Value::Null);
         let sendable = self.sendable(&imagefiles::outgoing(agent, self.name()));
-        let items: Vec<Value> = sendable
+        let mut items: Vec<Value> = sendable
             .iter()
             .map(|it| {
                 let kind = it.get("type").and_then(Value::as_str);
@@ -52,7 +52,14 @@ impl Responses {
                 cfg.get("accounts"),
             )),
         );
-        body.insert("instructions".into(), Value::String(agent.prompt().to_string()));
+        // The prompt goes as the first message and not as `instructions`: models since GPT-6.2 put those after the input,
+        // past everything the prompt cache can hold, and charge for them in full on every call. Earlier ones cache both
+        // the same.
+        items.insert(
+            0,
+            json!({"type": "message", "role": "developer",
+                   "content": [{"type": "input_text", "text": agent.prompt()}]}),
+        );
         body.insert("input".into(), Value::Array(items));
         body.insert("tools".into(), Value::Array(agent.tools()));
         body.insert(

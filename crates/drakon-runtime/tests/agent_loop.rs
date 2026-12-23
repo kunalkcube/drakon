@@ -171,11 +171,11 @@ fn a_headless_turn_calls_the_model_runs_bash_and_finishes() {
     let bodies = script.bodies.lock().unwrap().clone();
     assert_eq!(bodies.len(), 2);
     // The system prompt names the real transcript path and this API's image part.
-    assert!(bodies[0]["instructions"]
+    assert!(bodies[0]["input"][0]["content"][0]["text"]
         .as_str()
         .unwrap()
         .contains(&session_dir.path().join("transcript.json").to_string_lossy().to_string()));
-    assert!(bodies[0]["instructions"]
+    assert!(bodies[0]["input"][0]["content"][0]["text"]
         .as_str()
         .unwrap()
         .contains("an input_image part"));

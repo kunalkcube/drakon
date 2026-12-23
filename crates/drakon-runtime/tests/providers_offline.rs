@@ -264,7 +264,8 @@ async fn responses_sse_assemble_and_digest() {
     assert_eq!(reply["status"], "completed");
     let body = &seen.bodies.lock().unwrap()[0];
     assert_eq!(body["model"], "test-model");
-    assert_eq!(body["instructions"], "you are a test");
+    assert!(body.get("instructions").is_none());
+    assert_eq!(body["input"][0]["content"][0]["text"], "you are a test");
     assert_eq!(body["store"], false);
     assert_eq!(body["include"][0], "reasoning.encrypted_content");
     assert_eq!(body["reasoning"]["effort"], "high");

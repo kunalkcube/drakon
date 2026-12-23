@@ -6,6 +6,10 @@ All notable changes to Drakon are listed here. The format follows
 
 ## [Unreleased]
 
+- OpenAI: the system prompt is sent as the first message, so that GPT-6.2 and later read it from the prompt cache instead
+  of charging it in full on every call.
+- Anthropic API: after the model edits its transcript, the part before the edit is still read from the prompt cache.
+
 ## [0.2.0] - 2026-12-23
 
 - Claude models on your own Claude plan: `drakon login claude`, or Claude Agent in `/login`. Requests go through the
