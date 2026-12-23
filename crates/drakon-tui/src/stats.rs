@@ -30,6 +30,8 @@ pub struct Usage {
     pub written: u64,
     pub calls: u64,
     pub tools: u64,
+    /// Millionths of a dollar at list prices; None when a part of the cost is not known.
+    cost: Option<u64>,
     model_ms: u64,
 }
 
@@ -45,6 +47,10 @@ impl Usage {
             written: count("cache_write_tokens"),
             calls: count("model_calls"),
             tools: count("tool_calls"),
+            cost: meta
+                .get("spent_usd")
+                .and_then(Value::as_f64)
+                .map(|usd| (usd * 1e6).round() as u64),
             model_ms: scaled("model_latency_s", 1000.0),
         }
     }
@@ -57,8 +63,19 @@ impl Usage {
             written: self.written.saturating_sub(before.written),
             calls: self.calls.saturating_sub(before.calls),
             tools: self.tools.saturating_sub(before.tools),
+            // Nothing was spent before the first call.
+            cost: self
+                .cost
+                .zip(before.cost.or((before.calls == 0).then_some(0)))
+                .map(|(now, then)| now.saturating_sub(then)),
             model_ms: self.model_ms.saturating_sub(before.model_ms),
         }
+    }
+
+    /// The cost, once there is one.
+    pub(crate) fn cost(self) -> Option<String> {
+        let cost = self.cost.filter(|_| self.calls > 0)?;
+        Some(drakon_core::prices::format_usd(cost as f64 / 1e6))
     }
 
     pub(crate) fn cache_hit(self) -> Option<String> {
@@ -153,6 +170,9 @@ impl Receipt {
                 accent,
             );
         }
+        if let Some(cost) = u.cost() {
+            add(cost, dim);
+        }
         out.push(Line::from(spans));
         if !detailed {
             return;
@@ -233,7 +253,33 @@ mod tests {
         ] {
             assert!(text.contains(value), "{text}");
         }
-        // The meta still carries the cost an older version saved; receipts no longer show money.
+        // The cost an older version saved is not taken for one.
         assert!(!text.contains('$'), "{text}");
+    }
+
+    #[test]
+    fn a_receipt_shows_what_the_turn_cost_and_only_when_it_is_known() {
+        let read = |value: Value| Usage::read(value.as_object().unwrap());
+        let shown = |before: Value, after: Value| {
+            let mut lines = Vec::new();
+            let usage = read(after).since(read(before));
+            Receipt::new(usage, 8.0).render(90, false, &Palette::dark(), &mut lines);
+            lines[0].to_string()
+        };
+        let after = json!({"input_tokens": 900, "model_calls": 3, "spent_usd": 0.35});
+        let turn = shown(json!({"model_calls": 1, "spent_usd": 0.1}), after.clone());
+        assert!(turn.ends_with("900 tok · ≈$0.25"), "{turn}");
+        // The first turn: nothing was spent before it.
+        assert!(shown(json!({}), after.clone()).contains("≈$0.35"));
+        // A model without a price, now or in an earlier turn.
+        for (before, after) in [
+            (
+                json!({}),
+                json!({"input_tokens": 9, "model_calls": 1, "spent_usd": null}),
+            ),
+            (json!({"model_calls": 1}), after),
+        ] {
+            assert!(!shown(before, after).contains('$'));
+        }
     }
 }

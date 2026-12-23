@@ -4,6 +4,7 @@
 //! ```json
 //! {"my-gateway": {"api": "http://127.0.0.1:4000/v1", "env": ["MY_KEY"], "models": {"some-model": {
 //!     "limit": {"context": 1000000, "output": 64000},
+//!     "cost": {"input": 0.3, "output": 1.2, "cache_read": 0.007},
 //!     "reasoning_options": [{"type": "effort", "values": ["low", "high"]}]}}}}
 //! ```
 //!
@@ -122,6 +123,9 @@ pub fn validate(value: &Value) -> Result<(), String> {
                     return wrong(&format!(".limit.{key} must be a whole number of tokens."));
                 }
             }
+            if model.get("cost").is_some_and(|cost| !crate::prices::is_cost(cost)) {
+                return wrong(".cost needs `input` and `output`, in USD per million tokens.");
+            }
             if model
                 .get("reasoning_options")
                 .is_some_and(|o| effort_levels(o).is_none())
@@ -154,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn a_described_model_decides_its_limits_and_efforts() {
+    fn a_described_model_decides_its_limits_price_and_efforts() {
         let home = tempfile::tempdir().unwrap();
         with_home_override(home.path().to_path_buf(), || {
             session::save_setting("providers", described()).unwrap();
@@ -163,6 +167,7 @@ mod tests {
                 let one = session::model_changes(&at(base, "b/two"), "a/one").unwrap();
                 assert_eq!(one["context_window"], json!(4_194_304));
                 assert_eq!(one["max_output_tokens"], json!(64_000));
+                assert_eq!(one["price"]["cache_read"], json!(0.005));
                 assert_eq!(one["reasoning_effort"], json!("high"), "the nearest level it takes");
             }
             // Back to a model without limits of its own: the connection's, not those of the model before.
@@ -171,6 +176,7 @@ mod tests {
             let two = session::model_changes(&session, "b/two").unwrap();
             assert_eq!(two["context_window"], json!(1_048_000));
             assert_eq!(two["max_output_tokens"], json!(384_000));
+            assert_eq!(two["price"], Value::Null, "free: there is nothing to show");
             assert_eq!(
                 session::model_efforts_for(&session, Some("b/two")).unwrap(),
                 Vec::<String>::new()
@@ -182,6 +188,7 @@ mod tests {
             assert_eq!(one["context_window"], json!(4_194_304));
             // Another port is another service.
             let other = session::model_changes(&at("http://192.168.1.2:9999/v1", "x"), "a/one").unwrap();
+            assert_eq!(other["price"], Value::Null);
             assert!(!other.contains_key("max_output_tokens"));
         });
     }
@@ -218,6 +225,7 @@ mod tests {
         assert!(broken("/lan/models", json!([])).contains("providers.lan.models"));
         let one = "/lan/models/a~1one";
         assert!(broken(&format!("{one}/limit/context"), json!("1M")).contains(".limit.context"));
+        assert!(broken(&format!("{one}/cost/input"), json!("0.05")).contains(".cost"));
         assert!(broken(&format!("{one}/reasoning_options"), json!("high")).contains(".reasoning_options"));
         assert!(validate(&json!([])).is_err());
     }

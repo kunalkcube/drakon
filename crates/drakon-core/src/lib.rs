@@ -15,6 +15,7 @@ pub mod hooks;
 pub mod inputs;
 pub mod limits;
 pub mod modelmetadata;
+pub mod prices;
 pub mod process;
 pub mod providers;
 pub mod safepath;

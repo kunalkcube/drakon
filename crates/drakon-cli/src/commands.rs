@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use drakon_core::auth::Store as CoreAuthStore;
 use drakon_core::connected::{
-    credentials_problem, http_get_json, keep_listed_windows, refresh_models_cache, save_models_cache,
+    credentials_problem, http_get_text, keep_listed_windows, refresh_models_cache, save_models_cache,
 };
 use drakon_core::connections::{self, Mutation};
 use drakon_core::modelmetadata;
+use drakon_core::prices;
 use drakon_core::providers;
 use drakon_core::session::{self, ProviderKind};
 use drakon_runtime::auth::{self, AuthStore};
@@ -518,21 +519,50 @@ fn catalog_build(catalog: &Map<String, Value>) -> BTreeMap<String, Map<String, V
     result
 }
 
+/// The address of the catalog, or "" when it is turned off (`model_catalog_url` null or "").
+fn catalog_url(settings: &Map<String, Value>) -> String {
+    match settings.get("model_catalog_url") {
+        Some(Value::String(s)) => s.clone(),
+        None => session::DEFAULT_CATALOG_URL.to_string(),
+        Some(Value::Null) => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Download prices that are more than a day old, from the providers and the catalog. Runs in the background of a session
+/// and calls `arrived` after each download. Development builds do not download anything.
+#[cfg(feature = "tui")]
+pub async fn refresh_prices(cwd: PathBuf, arrived: impl Fn()) {
+    if crate::update::is_checkout_build() {
+        return;
+    }
+    if drakon_core::connected::fetch_listed_prices(&cwd).await {
+        arrived();
+    }
+    let settings = session::load_settings();
+    let target = catalog_url(&settings);
+    if target.is_empty() || !prices::catalog_due(&settings) {
+        return;
+    }
+    let Ok(text) = http_get_text(&target, &[], Duration::from_secs(60)).await else {
+        return;
+    };
+    let _ = crate::headless::run_blocking(move || prices::save_catalog(&text, &settings)).await;
+    arrived();
+}
+
 async fn sync_catalog(url: Option<&str>) -> Result<usize, String> {
     let settings = session::load_settings();
     let target = match url {
         Some(u) => u.to_string(),
-        None => match settings.get("model_catalog_url") {
-            Some(Value::String(s)) => s.clone(),
-            None => session::DEFAULT_CATALOG_URL.to_string(),
-            Some(Value::Null) => String::new(),
-            Some(other) => other.to_string(),
-        },
+        None => catalog_url(&settings),
     };
     if target.is_empty() {
         return Ok(0);
     }
-    let raw = http_get_json(&target, &[], Duration::from_secs(15)).await?;
+    let text = http_get_text(&target, &[], Duration::from_secs(60)).await?;
+    prices::save_catalog(&text, &settings)?;
+    let raw: Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
     let Some(obj) = raw.as_object() else {
         return Ok(0);
     };

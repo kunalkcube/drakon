@@ -384,9 +384,17 @@ impl Anthropic {
         let num = |key: &str| u.get(key).and_then(Value::as_i64).unwrap_or(0);
         let read = num("cache_read_input_tokens");
         let written = num("cache_creation_input_tokens");
+        let mut details = json!({"cached_tokens": read, "cache_write_tokens": written});
+        // Writes kept for an hour cost more. The `claude` program asks for those.
+        if let Some(hour) = u["cache_creation"]["ephemeral_1h_input_tokens"]
+            .as_i64()
+            .filter(|n| *n > 0)
+        {
+            details["cache_write_1h_tokens"] = json!(hour);
+        }
         json!({
             "input_tokens": num("input_tokens") + read + written,
-            "input_tokens_details": {"cached_tokens": read, "cache_write_tokens": written},
+            "input_tokens_details": details,
             "output_tokens": num("output_tokens"),
             "output_tokens_details": {"reasoning_tokens": 0},
         })

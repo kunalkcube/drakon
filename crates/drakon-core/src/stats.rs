@@ -24,9 +24,31 @@ pub struct Totals {
     pub cached: i64,
     pub written: i64,
     pub output: i64,
+    /// The total of the known costs, in USD at list prices.
+    pub cost: f64,
+    /// The number of sessions with a known cost.
+    pub priced: usize,
 }
 
 impl Totals {
+    /// Add another group's totals.
+    pub fn merge(&mut self, other: &Totals) {
+        self.sessions.extend(other.sessions.iter().cloned());
+        self.calls += other.calls;
+        self.input += other.input;
+        self.cached += other.cached;
+        self.written += other.written;
+        self.output += other.output;
+        self.cost += other.cost;
+        self.priced += other.priced;
+    }
+
+    /// The total cost, followed by "+" when some sessions have no known cost. None when all lack one.
+    pub fn cost_text(&self) -> Option<String> {
+        let more = if self.priced < self.sessions.len() { "+" } else { "" };
+        (self.priced > 0).then(|| format!("{}{more}", crate::prices::format_usd(self.cost)))
+    }
+
     /// Add one session's use.
     pub fn add(&mut self, sid: &str, calls: i64, input: i64, cached: i64, written: i64, out: i64) {
         self.sessions.insert(sid.to_string());
@@ -116,10 +138,21 @@ pub fn drakon(since: f64, by: &mut BTreeMap<String, Totals>) {
         let id = crate::home::read_json(&session_json)
             .and_then(|s| s.get("id").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
-        let model: Option<String> = crate::home::read_json(&path.join("config.json"))
-            .and_then(|c| c.get("model").and_then(Value::as_str).map(str::to_string));
+        let config = match crate::home::read_json(&path.join("config.json")) {
+            Some(Value::Object(config)) => config,
+            _ => serde_json::Map::new(),
+        };
+        let model = config.get("model").and_then(Value::as_str).map(str::to_string);
         let key = format!("Drakon|{}", model.unwrap_or_else(|| "None".into()));
-        collect_group(by, &key).add(
+        let group = collect_group(by, &key);
+        let spent = meta.get("spent_usd").and_then(Value::as_f64);
+        if let Some(spent) =
+            spent.or_else(|| crate::prices::cost_from_log(&path, &config, int(meta.get("model_calls"))))
+        {
+            group.cost += spent;
+            group.priced += 1;
+        }
+        group.add(
             &id,
             int(meta.get("model_calls")),
             int(meta.get("input_tokens")),
@@ -300,36 +333,44 @@ pub fn report(by: &BTreeMap<String, Totals>, by_model: bool) -> Vec<String> {
         } else {
             tool.to_string()
         };
-        let g = groups.entry(name).or_default();
-        g.sessions.extend(t.sessions.iter().cloned());
-        g.calls += t.calls;
-        g.input += t.input;
-        g.cached += t.cached;
-        g.written += t.written;
-        g.output += t.output;
+        groups.entry(name).or_default().merge(t);
     }
     let width = groups.keys().map(|n| n.chars().count()).chain([8]).max().unwrap_or(8);
     let mut rows = vec![format!(
-        "{:width$}  sessions   calls     input  cached    output",
+        "{:width$}  sessions   calls     input  cached    output      cost",
         "",
         width = width
     )];
     let mut ordered: Vec<(&String, &Totals)> = groups.iter().collect();
     ordered.sort_by(|a, b| b.1.input.cmp(&a.1.input).then(a.0.cmp(b.0)));
+    let mut partly = false;
     for (name, g) in ordered {
+        let cost = g.cost_text().unwrap_or_else(|| "-".into());
+        partly |= cost.ends_with('+');
         let cached = if g.input != 0 {
             format!("{:.0}%", 100.0 * g.cached as f64 / g.input as f64)
         } else {
             "-".into()
         };
         rows.push(format!(
-            "{}  {:>8}  {:>6}  {:>7.2}M  {:>6}  {:>7.3}M",
+            "{}  {:>8}  {:>6}  {:>7.2}M  {:>6}  {:>7.3}M  {:>8}",
             row_name(name, width),
             g.sessions.len(),
             g.calls,
             g.input as f64 / 1e6,
             cached,
             g.output as f64 / 1e6,
+            cost,
+        ));
+    }
+    if groups.values().any(|g| g.priced > 0) {
+        let more = if partly {
+            "; + means some sessions have no known cost"
+        } else {
+            ""
+        };
+        rows.push(format!(
+            "Cost is an estimate at list prices, for Drakon sessions{more}."
         ));
     }
     rows
@@ -349,8 +390,22 @@ mod report_tests {
         t.output = 1_000;
         by.insert("Drakon|m".into(), t);
         let rows = report(&by, false);
-        assert_eq!(rows[0], "          sessions   calls     input  cached    output");
-        assert_eq!(rows[1], "Drakon           1       0     2.00M      0%    0.001M");
+        assert_eq!(
+            rows[0],
+            "          sessions   calls     input  cached    output      cost"
+        );
+        assert_eq!(
+            rows[1],
+            "Drakon           1       0     2.00M      0%    0.001M         -"
+        );
+        assert_eq!(rows.len(), 2);
+        // One of two sessions with a known cost.
+        let t = by.get_mut("Drakon|m").unwrap();
+        t.sessions.insert("t".into());
+        (t.cost, t.priced) = (1.234, 1);
+        let rows = report(&by, false);
+        assert!(rows[1].ends_with("0.001M   ≈$1.23+"), "{rows:?}");
+        assert!(rows[2].contains("+ means"), "{rows:?}");
     }
 
     #[test]

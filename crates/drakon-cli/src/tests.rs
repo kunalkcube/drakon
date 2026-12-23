@@ -1031,6 +1031,7 @@ fn status_line_payload_has_the_session_facts_the_command_reads() {
         keys,
         [
             "context_window",
+            "cost_usd",
             "cwd",
             "effort",
             "elapsed_s",
@@ -1048,6 +1049,7 @@ fn status_line_payload_has_the_session_facts_the_command_reads() {
     assert_eq!(payload["session"], dir.file_name().unwrap().to_string_lossy().as_ref());
     assert_eq!(payload["cwd"], work.canonicalize().unwrap().to_string_lossy().as_ref());
     assert_eq!(payload["model"], "gpt-6.1-sol");
+    assert_eq!(payload["cost_usd"], Value::Null);
     assert_eq!(payload["provider"], "openai-responses");
     assert_eq!(payload["effort"], "high");
     assert_eq!(payload["last_context_tokens"], 1234);

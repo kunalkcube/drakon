@@ -2185,7 +2185,7 @@ fn model_changes_with(
         .get("model_defaults")
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let mut changed = Map::new();
+    let mut changed = Map::from_iter([("price".to_string(), crate::prices::price_of(config, model))]);
     // Limits from the `providers` setting.
     let limits = crate::custom::limits(config, model);
     if options.is_empty() {

@@ -1568,7 +1568,7 @@ fn detailed_footer_keeps_the_custom_row_and_fits_the_context_at_each_width() {
         added: 7,
         deleted: 2,
     });
-    app.footer.usage = Usage::read(json!({"input_tokens":20000,"cached_tokens":17500,"cache_write_tokens":10,"output_tokens":300,"cost_usd":0.003}).as_object().unwrap());
+    app.footer.usage = Usage::read(json!({"input_tokens":20000,"cached_tokens":17500,"cache_write_tokens":10,"output_tokens":300,"model_calls":2,"spent_usd":0.42}).as_object().unwrap());
     app.footer.window = Some(1_000_000);
     app.set_level(Some(0.082));
     let rows = |app: &mut InteractiveApp, cols| {
@@ -1584,14 +1584,17 @@ fn detailed_footer_keeps_the_custom_row_and_fits_the_context_at_each_width() {
         assert!(r[17].contains("custom status"));
         assert!(r[18].contains("drakon") && r[18].contains("main"), "{r:?}");
         assert!(
-            r[19].contains("↑") && r[19].contains("↓") && r[19].contains("CTX 8.2%/1.0M") && !r[19].contains('━'),
+            r[19].contains("↑")
+                && r[19].contains("↓")
+                && r[19].contains("CTX 8.2%/1.0M")
+                && !r[19].contains('━')
+                && (cols == 40 || r[19].contains("≈$0.42")),
             "{r:?}"
         );
         if cols == 120 {
             for part in ["+7 -2", "(local) gpt-5 · high", "R 17.5k", "W 10", "CH 87.5%"] {
                 assert!(r.join("\n").contains(part), "{part}: {r:?}");
             }
-            assert!(!r.join("\n").contains("$0.003"), "{r:?}");
             assert!(!r[18].contains("? for shortcuts"));
         }
     }

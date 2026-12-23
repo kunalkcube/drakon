@@ -155,19 +155,24 @@ Use `/footer` and `/stats` to pick a display mode, or type the mode directly. Bo
 
 - `/footer detailed` (default) shows the folder, Git branch and tracked changes since HEAD, connection,
   model and effort. The second row shows session input (↑), output (↓), cache reads (R), cache writes
-  (W), cache hit rate (CH), and the last context usage and capacity (`CTX 8.2%/1.0M`).
+  (W), cache hit rate (CH), cost (`≈$0.21`), and the last context usage and capacity (`CTX 8.2%/1.0M`).
   Git refreshes after tools or file changes, not every text reply; press Ctrl+L after outside edits.
   `/footer compact` is a single row, and `/footer minimal` shows only the model and context percentage. The setting is
   `footer_style`.
-- `/stats compact` (default) shows elapsed time, total tokens and speed for each completed turn.
+- `/stats compact` (default) shows elapsed time, total tokens, speed and cost for each completed turn.
   Press Ctrl+O to expand the receipts and tool output. `/stats detailed` keeps the breakdown open;
   `/stats off` hides receipts without hiding errors. The setting is `turn_stats`.
 
 Live output counts and rates marked `≈` are estimates. Completed turn speed uses reported output tokens
 per second of model requests, excluding shell time. TTFT measures the first streamed token when available.
 
-Drakon counts tokens, not money: it keeps no price tables and shows no costs. Your provider's own dashboard is the
-place to see what a session cost.
+Costs are estimates at list prices, also when you use a plan and pay no such price; your provider's own dashboard says
+what you are charged. They are in the footer, the turn statistics, `/usage` and `drakon stats`, and the model sees what
+the session has spent so far in its status line. A price comes from your own `providers` setting (below), else from the
+provider's model list, else from [models.dev](https://models.dev); a model without one shows no cost. A request that was
+cut off is not in it, because its tokens are never reported. Interactive sessions download the prices at most once a
+day, and `drakon models --sync` gets those of models.dev at once; `drakon config set model_catalog_url ""` turns the
+models.dev download off.
 
 ## Custom providers and models
 
@@ -183,6 +188,7 @@ The `providers` setting in `$DRAKON_HOME/config.json` describes a provider and i
     "models": {
       "some-model": {
         "limit": { "context": 1000000, "output": 64000 },
+        "cost": { "input": 0.3, "output": 1.2, "cache_read": 0.007 },
         "reasoning_options": [{ "type": "effort", "values": ["low", "medium", "high"] }]
       }
     }
@@ -191,7 +197,7 @@ The `providers` setting in `$DRAKON_HOME/config.json` describes a provider and i
 ```
 
 `drakon connections add my-gateway` then connects to it, with `--model` or the first model described. An entry also
-holds for a connection you already have at the same `api` address. Everything
+holds for a connection you already have at the same `api` address. Costs are in USD per million tokens. Everything
 under a model is optional: what you leave out comes from the connection, the provider's model list or models.dev.
 `npm` says which API the service speaks: `@ai-sdk/openai-compatible` (Chat Completions, the default),
 `@ai-sdk/openai` (Responses) or `@ai-sdk/anthropic`. Other models.dev fields may be there and are not used.

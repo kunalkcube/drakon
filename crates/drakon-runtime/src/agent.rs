@@ -103,6 +103,7 @@ pub fn default_config() -> Map<String, Value> {
     cfg.insert("status_line".into(), json!(true));
     cfg.insert("max_turns".into(), json!(1000));
     cfg.insert("context_window".into(), Value::Null);
+    cfg.insert("price".into(), Value::Null);
     cfg.insert("shell_environment_policy".into(), Value::Null);
     cfg.insert("send_reasoning".into(), json!("auto"));
     cfg.insert("request_extra".into(), Value::Null);
@@ -141,6 +142,7 @@ fn config_doc() -> Value {
         "status_line": "append a one-line status (turn, context size, tokens, elapsed) after every turn",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
         "context_window": "the model's context window in tokens, shown to you in the status line; null = not shown",
+        "price": "what the model costs in USD per million tokens (input, output, cache_read, cache_write; `long` holds the rates above a context size, `modes` those of a tier), for the cost in the status line; null = not shown",
         "shell_environment_policy": "Subprocess env filter: inherit (all|core|none), ignore_default_excludes, exclude, include_only, set",
         "send_reasoning": "openai-chat: auto | true | false: send earlier reasoning back where the model expects it",
         "request_extra": "openai-chat: extra request fields for the service, e.g. {\"reasoning\": {\"effort\": \"high\"}}",
@@ -154,6 +156,71 @@ fn config_doc() -> Value {
 }
 
 // ---- the tool ---------------------------------------------------------------------------------------------------- //
+
+/// What Anthropic charges for a cache write that is kept for an hour, as a multiple of the input price. The catalog only
+/// has the rate for five minutes.
+const HOUR_CACHE_WRITE: f64 = 2.0;
+
+/// The price that applies to this session's requests: that of a mode, such as a priority tier, when the settings select
+/// one, else the normal price. None for a tier without a known price.
+fn price_for_request(cfg: &Map<String, Value>) -> Option<&Value> {
+    let price = cfg.get("price").filter(|price| price.is_object())?;
+    let extra = |key: &str| cfg.get("request_extra").and_then(|extra| extra.get(key));
+    let tier = extra("service_tier")
+        .or_else(|| cfg.get("service_tier"))
+        .filter(|tier| !tier.is_null());
+    let asked = |(key, value): (&String, &Value)| match key.as_str() {
+        "service_tier" => tier == Some(value),
+        _ => extra(key) == Some(value),
+    };
+    let modes = price.get("modes").and_then(Value::as_array).into_iter().flatten();
+    let mode = modes
+        .into_iter()
+        .find(|mode| mode["when"].as_object().is_some_and(|when| when.iter().all(asked)));
+    match tier.and_then(Value::as_str) {
+        _ if mode.is_some() => mode,
+        None | Some("auto" | "default") => Some(price),
+        Some(_) => None,
+    }
+}
+
+/// The cost of one call in USD. None when the price is unknown or the reply did not report its token counts.
+pub fn call_cost(cfg: &Map<String, Value>, usage: &Value) -> Option<f64> {
+    let price = price_for_request(cfg)?;
+    let count = |of: &Value, pointer: &str| of.pointer(pointer).and_then(Value::as_i64).unwrap_or(0);
+    let input = Some(count(usage, "/input_tokens")).filter(|n| *n > 0)?;
+    let details = &usage["input_tokens_details"];
+    let (cached, written) = (count(details, "/cached_tokens"), count(details, "/cache_write_tokens"));
+    let rates = price
+        .get("long")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|long| long["above"].as_i64().is_some_and(|above| input > above))
+        .max_by_key(|long| long["above"].as_i64())
+        .unwrap_or(price);
+    let rate = |key: &str| rates.get(key).and_then(Value::as_f64);
+    let full = rate("input")?;
+    let hour = count(details, "/cache_write_1h_tokens").min(written);
+    let cost = (input - cached - written).max(0) as f64 * full
+        + cached as f64 * rate("cache_read").unwrap_or(full)
+        + (written - hour) as f64 * rate("cache_write").unwrap_or(full)
+        + hour as f64 * full * HOUR_CACHE_WRITE
+        + count(usage, "/output_tokens") as f64 * rate("output")?;
+    Some(cost / 1e6)
+}
+
+/// Add the cost of a call to the session's total. The total becomes null at the first call with an unknown cost, because
+/// a partial sum would look like the full one.
+fn add_cost(meta: &mut Map<String, Value>, cost: Option<f64>) {
+    let first = meta.get("model_calls").and_then(Value::as_i64).unwrap_or(0) == 0;
+    let before = match meta.get("spent_usd") {
+        None if first => Some(0.0),
+        spent => spent.and_then(Value::as_f64),
+    };
+    let spent = before.zip(cost).map(|(before, cost)| before + cost);
+    meta.insert("spent_usd".into(), spent.map(Value::from).unwrap_or(Value::Null));
+}
 
 /// The one tool, bash, as the model sees it. Its description names the account commands run as.
 pub fn tool_specs(user: &str) -> Vec<Value> {
@@ -2796,11 +2863,13 @@ returned; each got an error result. Re-run them if still needed."
         let details = usage.get("input_tokens_details").cloned().unwrap_or(json!({}));
         let cached = num(details.get("cached_tokens"));
         let written = num(details.get("cache_write_tokens"));
+        let written_1h = num(details.get("cache_write_1h_tokens"));
         let output = num(usage.get("output_tokens"));
         let reasoning = num(usage
             .get("output_tokens_details")
             .and_then(|d| d.get("reasoning_tokens")));
         let mut meta = self.meta.clone();
+        add_cost(&mut meta, call_cost(&self.cfg, &usage));
         // Counters stay integers, so meta.json reads like the Python runtime's.
         let mut bump = |key: &str, by: i64| {
             let current = meta.get(key).and_then(Value::as_i64).unwrap_or(0);
@@ -2840,6 +2909,7 @@ returned; each got an error result. Re-run them if still needed."
                 ("input_tokens".to_string(), json!(input)),
                 ("cached_tokens".to_string(), json!(cached)),
                 ("cache_write_tokens".to_string(), json!(written)),
+                ("cache_write_1h_tokens".to_string(), json!(written_1h)),
                 ("output_tokens".to_string(), json!(output)),
                 ("reasoning_tokens".to_string(), json!(reasoning)),
                 ("latency_s".to_string(), json!((latency * 10.0).round() / 10.0)),
@@ -2858,6 +2928,10 @@ returned; each got an error result. Re-run them if still needed."
         let details = usage.get("input_tokens_details").cloned().unwrap_or(json!({}));
         let cached = details.get("cached_tokens").and_then(Value::as_i64).unwrap_or(0);
         let written = details.get("cache_write_tokens").and_then(Value::as_i64).unwrap_or(0);
+        let written_1h = details
+            .get("cache_write_1h_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         let output = usage.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
         let cached_before = self.last_cache_tokens.load(std::sync::atomic::Ordering::SeqCst);
         let hit = cached >= cached_before && written == 0 && output == 0;
@@ -2866,6 +2940,7 @@ returned; each got an error result. Re-run them if still needed."
             self.last_wire = None;
         }
         let mut meta = self.meta.clone();
+        add_cost(&mut meta, call_cost(&self.cfg, usage));
         let mut bump = |key: &str, by: i64| {
             let current = meta.get(key).and_then(Value::as_i64).unwrap_or(0);
             meta.insert(key.to_string(), json!(current + by));
@@ -2885,6 +2960,7 @@ returned; each got an error result. Re-run them if still needed."
                 ("input_tokens".to_string(), json!(input)),
                 ("cached_tokens".to_string(), json!(cached)),
                 ("cache_write_tokens".to_string(), json!(written)),
+                ("cache_write_1h_tokens".to_string(), json!(written_1h)),
                 ("output_tokens".to_string(), json!(output)),
             ]),
         );
@@ -2900,10 +2976,15 @@ returned; each got an error result. Re-run them if still needed."
             .and_then(Value::as_i64)
             .map(|w| format!(" / {}", thousands(w)))
             .unwrap_or_default();
+        let cost = m
+            .get("spent_usd")
+            .and_then(Value::as_f64)
+            .map(|spent| format!(" | ${spent:.2}"))
+            .unwrap_or_default();
         let used = get("last_context_tokens").as_i64().unwrap_or(0);
         let t0 = get("t0").as_f64().unwrap_or(0.0);
         format!(
-            "[harness] turn {} | context {}{window} tokens | total in {} (cached {}) out {} | {:.1} min elapsed",
+            "[harness] turn {} | context {}{window} tokens | total in {} (cached {}) out {}{cost} | {:.1} min elapsed",
             get("turn").as_i64().unwrap_or(0),
             thousands(used),
             thousands(get("input_tokens").as_i64().unwrap_or(0)),
@@ -4469,6 +4550,80 @@ mod summary_probe {
             let next = self.0.lock().unwrap().remove(0);
             Box::pin(async move { Ok(next) })
         }
+    }
+
+    #[test]
+    fn the_status_line_shows_the_cost_only_while_all_of_it_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut agent = Agent::new(dir.path()).unwrap();
+        let call = |input: i64, cached: i64, output: i64| {
+            json!({"usage": {"input_tokens": input, "output_tokens": output,
+                             "input_tokens_details": {"cached_tokens": cached, "cache_write_tokens": 0}}})
+        };
+        let long = json!([{"above": 200_000, "input": 4, "output": 20, "cache_read": 0.4, "cache_write": 5}]);
+        let price = json!({"input": 2, "output": 10, "cache_read": 0.2, "cache_write": 2.5, "long": long});
+        agent.cfg.insert("price".into(), price.clone());
+        agent.account(&call(100_000, 50_000, 10_000));
+        // 50,000 new tokens at $2, 50,000 cached at $0.20 and 10,000 written at $10 per million.
+        assert!((agent.meta["spent_usd"].as_f64().unwrap() - 0.21).abs() < 1e-9);
+        assert!(
+            agent.status_line().contains(" out 10,000 | $0.21 | "),
+            "{}",
+            agent.status_line()
+        );
+        // A context over 200,000 tokens is charged at the higher rates, and a cache refresh counts too.
+        agent.account(&call(300_000, 100_000, 0));
+        assert!(agent.status_line().contains(" | $1.05 | "), "{}", agent.status_line());
+        agent.account_keepalive(&call(100_000, 100_000, 0)["usage"]);
+        assert!(agent.status_line().contains(" | $1.07 | "), "{}", agent.status_line());
+        // One call without a price, and the sum would be too low from then on.
+        agent.cfg.insert("price".into(), Value::Null);
+        agent.account(&call(1, 0, 1));
+        agent.cfg.insert("price".into(), price.clone());
+        agent.account(&call(1, 0, 1));
+        assert!(!agent.status_line().contains('$'), "{}", agent.status_line());
+        // The same for a session that began before Drakon knew prices.
+        agent.meta.remove("spent_usd");
+        agent.account(&call(1, 0, 1));
+        assert!(!agent.status_line().contains('$'), "{}", agent.status_line());
+    }
+
+    #[test]
+    fn a_call_costs_what_its_tier_and_cache_lifetime_cost() {
+        let rates = |input: f64| json!({"input": input, "output": 5.0 * input, "cache_read": 0.1 * input, "cache_write": 1.25 * input});
+        let mut price = rates(2.0);
+        let mut priority = rates(4.0);
+        priority["when"] = json!({"service_tier": "priority"});
+        let mut fast = rates(8.0);
+        fast["when"] = json!({"speed": "fast"});
+        price["modes"] = json!([priority, fast]);
+        let cost = |settings: Value, details: Value| {
+            let mut cfg = settings.as_object().unwrap().clone();
+            cfg.insert("price".into(), price.clone());
+            let usage = json!({"input_tokens": 1_000_000, "output_tokens": 0, "input_tokens_details": details});
+            call_cost(&cfg, &usage).map(|usd| (usd * 1e6).round() / 1e6)
+        };
+        // A cache write for five minutes, for an hour, and half of each.
+        assert_eq!(cost(json!({}), json!({"cache_write_tokens": 1_000_000})), Some(2.5));
+        let hour = json!({"cache_write_tokens": 1_000_000, "cache_write_1h_tokens": 1_000_000});
+        assert_eq!(cost(json!({}), hour), Some(4.0));
+        let mixed = json!({"cache_write_tokens": 1_000_000, "cache_write_1h_tokens": 500_000});
+        assert_eq!(cost(json!({}), mixed), Some(3.25));
+        // The tier the session asks for, wherever it is set.
+        for (settings, usd) in [
+            (json!({"service_tier": null}), Some(2.0)),
+            (json!({"service_tier": "default"}), Some(2.0)),
+            (json!({"service_tier": "priority"}), Some(4.0)),
+            (json!({"request_extra": {"service_tier": "priority"}}), Some(4.0)),
+            (json!({"request_extra": {"speed": "fast"}}), Some(8.0)),
+            (json!({"service_tier": "flex"}), None),
+        ] {
+            assert_eq!(cost(settings.clone(), json!({})), usd, "{settings}");
+        }
+        // A reply without token counts was not free.
+        let cfg = Map::from_iter([("price".to_string(), price.clone())]);
+        assert_eq!(call_cost(&cfg, &json!({"input_tokens": 0, "output_tokens": 0})), None);
+        assert_eq!(call_cost(&cfg, &json!({})), None);
     }
 
     #[test]

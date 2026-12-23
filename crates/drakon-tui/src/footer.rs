@@ -168,6 +168,7 @@ impl CounterKey {
             free -= n;
             Some(text)
         };
+        let cost = u.cost().and_then(&mut reserve);
         let hit = u.cache_hit().and_then(&mut reserve);
         let read = (u.cached > 0)
             .then(|| format!("R {}", tokens(u.cached)))
@@ -176,7 +177,7 @@ impl CounterKey {
             .then(|| format!("W {}", tokens(u.written)))
             .and_then(&mut reserve);
         let mut totals = pair;
-        for field in [read, write, hit].into_iter().flatten() {
+        for field in [read, write, hit, cost].into_iter().flatten() {
             totals.push_str("  ");
             totals.push_str(&field);
         }

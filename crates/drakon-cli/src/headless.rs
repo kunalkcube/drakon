@@ -435,6 +435,7 @@ async fn run_headless_signalled(
         Some(msg) => {
             let started_agent = match run_blocking(move || {
                 let res = agent.start().map_err(|e| e.to_string());
+                drakon_core::prices::update_session(&mut agent, true);
                 (agent, res)
             })
             .await
@@ -571,6 +572,7 @@ async fn run_headless_signalled(
             "cached_tokens": meta.get("cached_tokens"),
             "cache_write_tokens": meta.get("cache_write_tokens"),
             "output_tokens": meta.get("output_tokens"),
+            "cost_usd": meta.get("spent_usd"),
         });
         observer.emit_json(&json!({
             "type": "result",

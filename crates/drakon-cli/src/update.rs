@@ -70,6 +70,14 @@ fn in_checkout(exe: &Path) -> bool {
         .any(|dir| dir.join("CACHEDIR.TAG").is_file())
 }
 
+/// Whether this is a development build, which does not check for updates or prices by itself.
+#[cfg(feature = "tui")]
+pub fn is_checkout_build() -> bool {
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map_or(true, |exe| in_checkout(&exe))
+}
+
 /// `drakon update`.
 pub async fn cmd_update() -> i32 {
     let now = drakon_runtime::VERSION;
@@ -141,7 +149,7 @@ pub async fn notice() -> Option<String> {
     use serde_json::{json, Value};
 
     let off = drakon_core::session::load_settings().get("update_check") == Some(&Value::Bool(false));
-    if off || in_checkout(&std::env::current_exe().ok()?.canonicalize().ok()?) {
+    if off || is_checkout_build() {
         return None;
     }
     let path = drakon_home().join("update.json");

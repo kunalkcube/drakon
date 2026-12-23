@@ -434,7 +434,7 @@ pub fn provider_keys() -> impl Iterator<Item = &'static str> {
     session::connection_settings()
         .iter()
         .copied()
-        .chain(["connection_id", "model_defaults", "accounts"])
+        .chain(["connection_id", "model_defaults", "accounts", "price"])
 }
 
 /// Move a session to a model of another provider: its settings on disk, then the agent with its conversation. What
@@ -552,6 +552,30 @@ pub async fn first_lists(cwd: &Path) {
     let _ = tokio::time::timeout(FIRST_LIST_WAIT, ask(asked, cwd)).await;
 }
 
+/// Fetch the model lists of all providers whose prices are more than a day old. Like [`refresh_lists`], it never renews
+/// the ChatGPT sign-in. Returns whether any list was due.
+pub async fn fetch_listed_prices(cwd: &Path) -> bool {
+    let now = epoch_secs();
+    let Ok(asked) = run_blocking(move || {
+        let base = |config: &Map<String, Value>| match config.get("gateway").and_then(Value::as_object) {
+            Some(gateway) => text(gateway, "api_base").to_string(),
+            None => text(config, "api_base").to_string(),
+        };
+        let due = |p: &Provider| p.problem.is_none() && crate::prices::list_due(&base(&p.config));
+        providers()
+            .into_iter()
+            .filter(|p| due(p) && !renews(&p.config, now))
+            .collect::<Vec<_>>()
+    })
+    .await
+    else {
+        return false;
+    };
+    let any = !asked.is_empty();
+    ask(asked, cwd).await;
+    any
+}
+
 /// Ask the providers whose list is old. It may be cut off at any moment, so it never renews the ChatGPT sign-in: the
 /// next turn does.
 pub async fn refresh_lists(cwd: &Path) {
@@ -641,6 +665,12 @@ fn credentials_problem_with(cfg: &Map<String, Value>, auth: &AuthSnapshot) -> Op
 
 /// A JSON answer, or `HTTP <status>`.
 pub async fn http_get_json(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<Value, String> {
+    let text = http_get_text(url, headers, timeout).await?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// The text of a JSON answer, or `HTTP <status>`.
+pub async fn http_get_text(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<String, String> {
     let mut req = ReqwestTransport::client_for(url)
         .get(url)
         .timeout(timeout)
@@ -654,7 +684,7 @@ pub async fn http_get_json(url: &str, headers: &[(&str, &str)], timeout: Duratio
     if !status.is_success() {
         return Err(format!("HTTP {}", status.as_u16()));
     }
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    Ok(text)
 }
 
 /// Marks a models.json entry whose context window came from the provider's own list.
@@ -718,6 +748,7 @@ pub async fn refresh_models_cache(
         return Ok(plan.models.into_iter().map(|m| (m.id, m.name)).collect());
     }
     let mut updates: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut costs: BTreeMap<String, Value> = BTreeMap::new();
     let mut out = Vec::new();
     if provider == ProviderKind::Anthropic {
         let url = format!("{}/v1/models", api_base.trim_end_matches('/'));
@@ -779,9 +810,12 @@ pub async fn refresh_models_cache(
                                     break;
                                 }
                             }
-                            // The format of models.dev has it in `limit`.
+                            // The catalog's own format (`limit`, `cost`), or OpenRouter's `pricing`.
                             if let Some(v) = m["limit"].get("context").filter(|v| v.is_u64()) {
                                 entry.insert("context_window".into(), v.clone());
+                            }
+                            if let Some(cost) = crate::prices::listed_cost(m) {
+                                entry.insert("cost".into(), cost);
                             }
                             Some(Value::Object(entry))
                         })
@@ -815,13 +849,21 @@ pub async fn refresh_models_cache(
                 entry.insert(LISTED.into(), json!(true));
             }
             updates.insert(slug.clone(), entry);
+            if let Some(cost) = m.get("cost") {
+                costs.insert(slug.clone(), cost.clone());
+            }
             if m.get("visibility").and_then(Value::as_str).unwrap_or("list") == "list" {
                 out.push((slug, display));
             }
         }
     }
     if !updates.is_empty() {
-        run_blocking(move || save_models_cache(&updates, None)).await??;
+        let base = api_base.to_string();
+        run_blocking(move || {
+            save_models_cache(&updates, None)?;
+            crate::prices::save_listed(&base, &costs)
+        })
+        .await??;
     }
     Ok(out)
 }

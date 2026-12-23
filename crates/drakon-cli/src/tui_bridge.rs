@@ -382,6 +382,7 @@ pub mod interactive {
                 hooks::post_bash(&sdir, &wdir, cmd, rc as i64, dur);
             }));
             agent.start().map_err(|e| e.to_string())?;
+            drakon_core::prices::update_session(&mut agent, true);
             // Run session_start hook off the async worker when a Tokio runtime is active.
             let sdir = session_dir.to_path_buf();
             let wdir = workdir.clone();
@@ -576,6 +577,7 @@ pub mod interactive {
                 Err(drakon_runtime::RuntimeError::NeedLogin(msg)) => ("error".to_string(), msg),
                 Err(err) => ("error".to_string(), err.to_string()),
             };
+            drakon_core::prices::update_session(&mut agent, false);
             // Nobody has to leave for the shell to sign in.
             let summary = summary.replace("run `drakon login`", "/login signs in again");
             self.inner.publish_agent(&agent);
@@ -1037,10 +1039,11 @@ pub mod interactive {
             started.then_some(providers)
         }
 
-        /// Update the session with its model's context window after a new model list was downloaded. Does nothing while a
-        /// turn is running.
+        /// Update the session with its model's context window and price after new ones were downloaded. Does nothing
+        /// while a turn is running; the price is then updated when it ends.
         fn update_model_details(&self) {
             let Some(mut agent) = self.try_agent() else { return };
+            drakon_core::prices::update_session(&mut agent, false);
             let model = agent.cfg.get("model").and_then(Value::as_str).unwrap_or("").to_string();
             let window = session::model_changes(&agent.cfg, &model)
                 .ok()
@@ -2413,6 +2416,11 @@ pub mod interactive {
             app.history.push(&line);
         }
         restore_conversation(&backend, &mut app, !cli.quiet);
+        let inner = backend.inner.clone();
+        tokio::spawn(async move {
+            let cwd = inner.cwd.clone();
+            crate::commands::refresh_prices(cwd, || inner.emit(UiEvent::Models)).await;
+        });
         if !cli.quiet {
             let tx = backend.inner.ui_tx.clone();
             tokio::spawn(async move {
@@ -3037,6 +3045,7 @@ pub mod interactive {
             "output_tokens".into(),
             meta.get("output_tokens").cloned().unwrap_or(Value::from(0)),
         );
+        out.insert("cost_usd".into(), meta.get("spent_usd").cloned().unwrap_or(Value::Null));
         out.insert("elapsed_s".into(), elapsed.map(Value::from).unwrap_or(Value::Null));
         out.insert("status".into(), meta.get("status").cloned().unwrap_or(Value::Null));
         out

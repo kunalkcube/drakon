@@ -81,7 +81,7 @@ pub fn clean(value: &Value) -> Map<String, Value> {
     result
 }
 
-fn host_of(api: &str) -> Option<String> {
+pub(crate) fn host_of(api: &str) -> Option<String> {
     Url::parse(api).ok().and_then(|u| u.host_str().map(str::to_string))
 }
 
@@ -194,12 +194,11 @@ pub fn clean_efforts(value: &Value) -> EffortsMap {
     out
 }
 
-/// The levels the service at `api_base` publishes for `model`: `Some([])` when they cannot be set, `None` when
-/// unknown. *tables* are tried in order (a session's cached efforts first, the bundled ones after).
-pub fn efforts(tables: &[&dyn EffortsTable], api_base: &str, model: &str) -> Option<Vec<String>> {
+/// Under which services and names the catalog may know `model` at `api_base`, the most exact first.
+pub(crate) fn candidates(api_base: &str, model: &str) -> (Vec<String>, Vec<String>) {
     let host = host_of(api_base).unwrap_or_default().to_lowercase();
-    if host.is_empty() || model.is_empty() {
-        return None;
+    if host.is_empty() {
+        return (Vec::new(), Vec::new());
     }
     let mut services: Vec<String> = HOST_PROVIDERS
         .iter()
@@ -231,6 +230,16 @@ pub fn efforts(tables: &[&dyn EffortsTable], api_base: &str, model: &str) -> Opt
     if !names.contains(&default) {
         names.push(default);
     }
+    (services, names)
+}
+
+/// The levels the service at `api_base` publishes for `model`: `Some([])` when they cannot be set, `None` when
+/// unknown. *tables* are tried in order (a session's cached efforts first, the bundled ones after).
+pub fn efforts(tables: &[&dyn EffortsTable], api_base: &str, model: &str) -> Option<Vec<String>> {
+    if model.is_empty() {
+        return None;
+    }
+    let (services, names) = candidates(api_base, model);
     for table in tables {
         for service in &services {
             for name in &names {

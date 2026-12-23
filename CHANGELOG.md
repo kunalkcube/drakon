@@ -6,8 +6,11 @@ All notable changes to Drakon are listed here. The format follows
 
 ## [Unreleased]
 
+- Estimated costs in the footer, the turn statistics, `/usage`, `drakon stats` and `drakon -p` (`cost_usd` with
+  `--json`). The model sees the cost of the session in its status line. Prices come from your `providers` setting, your
+  provider's model list or models.dev. A model without a price shows no cost.
 - Custom providers and models: the new setting `providers` describes them in the format of models.dev, with address, key,
-  limits and reasoning efforts. `drakon connections add NAME` connects to one.
+  limits, prices and reasoning efforts. `drakon connections add NAME` connects to one.
 - `drakon connections add` asks before it uses plain HTTP on your network, as `/login` does, instead of refusing.
 - Context windows come from your provider's model list or models.dev instead of a built-in table. `drakon models --sync`
   no longer overwrites the limits your provider lists, such as the lower ones of a ChatGPT plan.

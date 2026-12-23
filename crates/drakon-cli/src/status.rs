@@ -49,8 +49,12 @@ pub fn status_text_of(cfg: &Map<String, Value>, meta: &Map<String, Value>) -> St
         ),
         _ => kfmt(used_raw as f64),
     };
+    let cost = match meta.get("spent_usd").and_then(Value::as_f64) {
+        Some(spent) => format!(" · {}", drakon_core::prices::format_usd(spent)),
+        None => String::new(),
+    };
     format!(
-        "{} · {} · context {} · session in {}{} out {}",
+        "{} · {} · context {} · session in {}{} out {}{cost}",
         cfg.get("model").and_then(Value::as_str).unwrap_or(""),
         cfg.get("reasoning_effort").and_then(Value::as_str).unwrap_or(""),
         used,
@@ -205,14 +209,27 @@ pub fn usage_rows(cfg: &Map<String, Value>, meta: &Map<String, Value>) -> Vec<dr
     } else {
         format!("{} tokens", thousands(used))
     };
-    let rows = [
+    let mut rows = vec![
         ("This session", footer_model(cfg)),
         ("  Calls", calls),
         ("  Input", read),
         ("  Output", written),
         ("  Context", context),
     ];
-    aligned(rows.map(|(label, text)| (label.to_string(), text, "")).to_vec())
+    if let Some(spent) = meta.get("spent_usd").and_then(Value::as_f64) {
+        use drakon_core::connected::{on_claude_plan, on_plan};
+        let plan = on_claude_plan(cfg) || on_plan(cfg);
+        let note = if plan { ", which a plan does not charge" } else { "" };
+        rows.push((
+            "  Cost",
+            format!("{} at list prices{note}", drakon_core::prices::format_usd(spent)),
+        ));
+    }
+    aligned(
+        rows.into_iter()
+            .map(|(label, text)| (label.to_string(), text, ""))
+            .collect(),
+    )
 }
 
 /// What Drakon's sessions of the last seven days used, by model; nothing when there were none.
@@ -224,9 +241,11 @@ pub fn recent_rows() -> Vec<drakon_core::limits::Row> {
     const MODELS: usize = 5;
     let mut by = std::collections::BTreeMap::new();
     drakon_core::stats::drakon(drakon_core::home::epoch_secs() - DAYS * 86400.0, &mut by);
-    let line = |calls: i64, input: i64, cached: i64, output: i64| {
+    let line = |t: &drakon_core::stats::Totals| {
+        let (calls, input, cached, output) = (t.calls, t.input, t.cached, t.output);
+        let cost = t.cost_text().map(|cost| format!(" · {cost}")).unwrap_or_default();
         format!(
-            "{} call{} · in {}{} · out {}",
+            "{} call{} · in {}{} · out {}{cost}",
             drakon_core::session::thousands(calls),
             if calls == 1 { "" } else { "s" },
             kfmt(input as f64),
@@ -239,9 +258,12 @@ pub fn recent_rows() -> Vec<drakon_core::limits::Row> {
         return Vec::new();
     }
     models.sort_by_key(|(_, t)| std::cmp::Reverse(t.input + t.output));
-    let sum = |of: fn(&drakon_core::stats::Totals) -> i64| models.iter().map(|(_, t)| of(t)).sum::<i64>();
-    let total = line(sum(|t| t.calls), sum(|t| t.input), sum(|t| t.cached), sum(|t| t.output));
-    let sessions: usize = models.iter().map(|(_, t)| t.sessions.len()).sum();
+    let mut all = drakon_core::stats::Totals::default();
+    for (_, t) in &models {
+        all.merge(t);
+    }
+    let total = line(&all);
+    let sessions = all.sessions.len();
     let plural = if sessions == 1 { "" } else { "s" };
     let mut rows = vec![(
         "Last 7 days".to_string(),
@@ -251,7 +273,7 @@ pub fn recent_rows() -> Vec<drakon_core::limits::Row> {
     for (at, (key, t)) in models.iter().take(MODELS).enumerate() {
         let model = key.split_once('|').map_or(key.as_str(), |(_, model)| model);
         let label = if at == 0 { "  By model" } else { "" };
-        let text = format!("{model} · {}", line(t.calls, t.input, t.cached, t.output));
+        let text = format!("{model} · {}", line(t));
         rows.push((label.to_string(), text, ""));
     }
     if models.len() > MODELS {
@@ -434,6 +456,18 @@ mod tests {
             ]
         );
         assert_eq!(text(&json!({}))[2..4], ["Input: 0 tokens", "Output: 0 tokens"]);
+        let mut priced = meta.clone();
+        priced["spent_usd"] = json!(0.21);
+        let cost = |provider: &str| {
+            let cfg = json!({"provider": provider, "auth": "api_key", "api_base": "http://127.0.0.1:9/v1"});
+            let rows = usage_rows(cfg.as_object().unwrap(), priced.as_object().unwrap());
+            rows.last().unwrap().1.clone()
+        };
+        assert_eq!(cost("openai-chat"), "≈$0.21 at list prices");
+        assert_eq!(
+            cost("claude-agent"),
+            "≈$0.21 at list prices, which a plan does not charge"
+        );
     }
 
     #[test]
