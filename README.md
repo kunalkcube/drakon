@@ -169,6 +169,33 @@ per second of model requests, excluding shell time. TTFT measures the first stre
 Drakon counts tokens, not money: it keeps no price tables and shows no costs. Your provider's own dashboard is the
 place to see what a session cost.
 
+## Custom providers and models
+
+The `providers` setting in `$DRAKON_HOME/config.json` describes a provider and its models in the format of
+[models.dev](https://models.dev/api.json), so an entry can be copied from there:
+
+```json
+"providers": {
+  "my-gateway": {
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://gateway.example/v1",
+    "env": ["MY_GATEWAY_KEY"],
+    "models": {
+      "some-model": {
+        "limit": { "context": 1000000, "output": 64000 },
+        "reasoning_options": [{ "type": "effort", "values": ["low", "medium", "high"] }]
+      }
+    }
+  }
+}
+```
+
+`drakon connections add my-gateway` then connects to it, with `--model` or the first model described. An entry also
+holds for a connection you already have at the same `api` address. Everything
+under a model is optional: what you leave out comes from the connection, the provider's model list or models.dev.
+`npm` says which API the service speaks: `@ai-sdk/openai-compatible` (Chat Completions, the default),
+`@ai-sdk/openai` (Responses) or `@ai-sdk/anthropic`. Other models.dev fields may be there and are not used.
+
 ## Updating
 
 `drakon update` installs the latest release over the Drakon you run, with the same checks as the installer: the

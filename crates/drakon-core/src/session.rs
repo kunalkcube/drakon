@@ -2124,6 +2124,9 @@ fn model_efforts_with(
         .map(str::to_string)
         .or_else(|| config.get("model").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
+    if let Some(levels) = crate::custom::efforts(config, &name) {
+        return Ok(levels);
+    }
     let cached = modelmetadata::clean_efforts(cache.get("efforts").unwrap_or(&Value::Null));
     let api_base = config.get("api_base").and_then(Value::as_str).unwrap_or("");
     let found = modelmetadata::efforts(&[&cached, &modelmetadata::BundledEfforts], api_base, &name);
@@ -2183,6 +2186,8 @@ fn model_changes_with(
         .and_then(Value::as_object)
         .unwrap_or(&empty);
     let mut changed = Map::new();
+    // Limits from the `providers` setting.
+    let limits = crate::custom::limits(config, model);
     if options.is_empty() {
         let window = defaults.get("context_window").cloned();
         let value = match window {
@@ -2192,6 +2197,11 @@ fn model_changes_with(
                 .unwrap_or(Value::Null),
         };
         changed.insert("context_window".into(), value);
+        if let Some(limits) = limits {
+            let most = defaults.get("max_output_tokens").cloned().unwrap_or(Value::Null);
+            changed.insert("max_output_tokens".into(), most);
+            changed.extend(limits);
+        }
     } else {
         for key in [
             "context_window",
@@ -2206,6 +2216,7 @@ fn model_changes_with(
             "reasoning_effort".into(),
             defaults.get("reasoning_effort").cloned().unwrap_or(Value::from("low")),
         );
+        changed.extend(limits.unwrap_or_default());
         let entry = options
             .get(model)
             .and_then(Value::as_object)

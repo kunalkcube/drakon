@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod auth;
 pub mod connected;
 pub mod connections;
+pub mod custom;
 pub mod gitflow;
 pub mod home;
 pub mod hooks;

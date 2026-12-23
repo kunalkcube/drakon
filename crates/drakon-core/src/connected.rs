@@ -779,6 +779,10 @@ pub async fn refresh_models_cache(
                                     break;
                                 }
                             }
+                            // The format of models.dev has it in `limit`.
+                            if let Some(v) = m["limit"].get("context").filter(|v| v.is_u64()) {
+                                entry.insert("context_window".into(), v.clone());
+                            }
                             Some(Value::Object(entry))
                         })
                         .collect()

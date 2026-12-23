@@ -705,6 +705,29 @@ fn named_connection(wanted: &str) -> Option<String> {
     connect::connection_id(wanted).map_err(|err| eprintln!("{err}")).ok()
 }
 
+/// Ask before connecting over plain HTTP on the local network. Returns whether the user accepted it, false when there is
+/// nothing to ask, or None when they declined.
+fn accepts_plain_http(config: &Value) -> Option<bool> {
+    let base = config.get("api_base").and_then(Value::as_str).unwrap_or("");
+    let plain = base.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("http://"));
+    if !plain || !connections::private_address(base) || connections::endpoint(&Value::from(base)).is_ok() {
+        return Some(false);
+    }
+    eprintln!(
+        "{base} is not encrypted, so others on the same network could read your key and messages. Fine on a network \
+         you trust."
+    );
+    if !std::io::stdin().is_terminal() {
+        eprintln!("Nothing was saved: run this in a terminal to accept it, or connect with /login.");
+        return None;
+    }
+    eprint!("Connect anyway? [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+    line.trim().eq_ignore_ascii_case("y").then_some(true)
+}
+
 /// `drakon connections`.
 pub fn cmd_connections(args: ConnectionsArgs) -> i32 {
     match args.action.as_str() {
@@ -752,6 +775,22 @@ pub fn cmd_connections(args: ConnectionsArgs) -> i32 {
                         return 2;
                     }
                 }
+            } else if let Some(described) = (args.provider.is_none() && args.api_base.is_none())
+                .then(|| drakon_core::custom::connection(&name, args.model.as_deref()))
+                .flatten()
+            {
+                match described {
+                    Ok(mut config) => {
+                        if let Some(env) = &args.api_key_env {
+                            config.insert("api_key_env".into(), Value::from(env.as_str()));
+                        }
+                        Value::Object(config)
+                    }
+                    Err(problem) => {
+                        eprintln!("{problem}");
+                        return 2;
+                    }
+                }
             } else {
                 let provider = args.provider.map(|p| p.as_str()).unwrap_or("openai-responses");
                 let mut cfg = Map::new();
@@ -767,6 +806,9 @@ pub fn cmd_connections(args: ConnectionsArgs) -> i32 {
                 }
                 Value::Object(cfg)
             };
+            let Some(plain_http) = accepts_plain_http(&config) else {
+                return 1;
+            };
             let req = Mutation {
                 operation: "save".into(),
                 id: None,
@@ -778,7 +820,7 @@ pub fn cmd_connections(args: ConnectionsArgs) -> i32 {
                 confirm: None,
                 models: None,
                 model: None,
-                plain_http: false,
+                plain_http,
             };
             match connections::mutate(&req) {
                 Ok(out) => {

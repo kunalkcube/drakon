@@ -485,6 +485,12 @@ pub fn cmd_config(args: ConfigArgs) -> i32 {
                 return 2;
             };
             let value = parse_config_value(raw);
+            if key == "providers" {
+                if let Err(problem) = drakon_core::custom::validate(&value) {
+                    eprintln!("{problem}");
+                    return 2;
+                }
+            }
             match session::save_setting(key, value) {
                 Ok(()) => {
                     println!("Set {key} in {}.", session::settings_path().display());
